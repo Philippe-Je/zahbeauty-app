@@ -2,6 +2,7 @@ import { BUSINESS_INFO, FEATURED_SERVICES } from "@/constants/services";
 import { colors, fonts, spacing } from "@/constants/theme";
 import { useRouter } from "expo-router";
 import {
+  Image,
   ScrollView,
   StyleSheet,
   Text,
@@ -18,7 +19,11 @@ export default function HomeScreen() {
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Hero */}
         <View style={styles.hero}>
-          <Text style={styles.brandName}>ZahBeauty</Text>
+          <Image
+            source={require("../../assets/images/logo.png")}
+            style={styles.logo}
+            resizeMode="contain"
+          />
           <Text style={styles.tagline}>NATURAL HAIR · LONG ISLAND</Text>
         </View>
 
@@ -26,7 +31,7 @@ export default function HomeScreen() {
         <View style={styles.section}>
           <TouchableOpacity
             style={styles.bookBtn}
-            onPress={() => router.push("/services" as any)}
+            onPress={() => router.push("/booking" as any)}
           >
             <Text style={styles.bookBtnText}>BOOK YOUR APPOINTMENT</Text>
           </TouchableOpacity>
@@ -79,22 +84,20 @@ const styles = StyleSheet.create({
   },
   hero: {
     backgroundColor: colors.charcoal,
-    paddingVertical: 48,
+    paddingVertical: 32,
     paddingHorizontal: spacing.md,
     alignItems: "center",
   },
-  brandName: {
-    fontFamily: fonts.serif,
-    fontSize: 42,
-    color: colors.white,
-    letterSpacing: 4,
+  logo: {
+    width: 220,
+    height: 160,
   },
   tagline: {
     fontFamily: fonts.sans,
     fontSize: 10,
     color: colors.gold,
     letterSpacing: 3,
-    marginTop: 6,
+    marginTop: 4,
   },
   section: {
     paddingHorizontal: spacing.md,
