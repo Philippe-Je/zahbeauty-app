@@ -1,8 +1,433 @@
-import { Text, View } from "react-native";
+import { SERVICES } from "@/constants/services";
+import { colors, fonts, spacing } from "@/constants/theme";
+import { useState } from "react";
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const TIME_SLOTS = [
+  "9:00 AM",
+  "10:00 AM",
+  "11:00 AM",
+  "12:00 PM",
+  "2:00 PM",
+  "3:00 PM",
+  "5:00 PM",
+  "6:00 PM",
+  "7:00 PM",
+];
+
+function getCalendarDays() {
+  const today = new Date();
+  const days = [];
+  for (let i = 0; i < 14; i++) {
+    const d = new Date(today);
+    d.setDate(today.getDate() + i);
+    days.push(d);
+  }
+  return days;
+}
+
 export default function BookingScreen() {
+  const bookableServices = SERVICES.filter((s) => s.category !== "addon");
+  const [selectedService, setSelectedService] = useState(bookableServices[0]);
+  const [selectedDay, setSelectedDay] = useState<Date | null>(null);
+  const [selectedTime, setSelectedTime] = useState<string | null>(null);
+  const [addons, setAddons] = useState<string[]>([]);
+
+  const addonServices = SERVICES.filter((s) => s.category === "addon");
+  const calendarDays = getCalendarDays();
+
+  const toggleAddon = (id: string) => {
+    setAddons((prev) =>
+      prev.includes(id) ? prev.filter((a) => a !== id) : [...prev, id],
+    );
+  };
+
+  const totalPrice =
+    selectedService.price +
+    addons.reduce((sum, id) => {
+      const addon = addonServices.find((a) => a.id === id);
+      return sum + (addon?.price ?? 0);
+    }, 0);
+
+  const canBook = selectedDay && selectedTime;
+
   return (
-    <View>
-      <Text>Booking</Text>
-    </View>
+    <SafeAreaView style={styles.container}>
+      <ScrollView showsVerticalScrollIndicator={false}>
+        {/* Header */}
+        <View style={styles.header}>
+          <Text style={styles.title}>Book Appointment</Text>
+          <Text style={styles.subtitle}>Select a service, date & time</Text>
+        </View>
+
+        {/* Service Picker */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>SELECT SERVICE</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {bookableServices.map((service) => (
+              <TouchableOpacity
+                key={service.id}
+                style={[
+                  styles.serviceChip,
+                  selectedService.id === service.id && styles.serviceChipActive,
+                ]}
+                onPress={() => setSelectedService(service)}
+              >
+                <Text
+                  style={[
+                    styles.serviceChipText,
+                    selectedService.id === service.id &&
+                      styles.serviceChipTextActive,
+                  ]}
+                >
+                  {service.name}
+                </Text>
+                <Text
+                  style={[
+                    styles.serviceChipPrice,
+                    selectedService.id === service.id &&
+                      styles.serviceChipPriceActive,
+                  ]}
+                >
+                  {service.priceLabel}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+
+        {/* Calendar */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>SELECT DATE</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {calendarDays.map((day, i) => {
+              const isSelected =
+                selectedDay?.toDateString() === day.toDateString();
+              const isWeekend = day.getDay() === 0 || day.getDay() === 1;
+              return (
+                <TouchableOpacity
+                  key={i}
+                  style={[
+                    styles.dayCard,
+                    isSelected && styles.dayCardActive,
+                    isWeekend && styles.dayCardDisabled,
+                  ]}
+                  onPress={() => !isWeekend && setSelectedDay(day)}
+                  disabled={isWeekend}
+                >
+                  <Text
+                    style={[
+                      styles.dayName,
+                      isSelected && styles.dayTextActive,
+                      isWeekend && styles.dayTextDisabled,
+                    ]}
+                  >
+                    {DAYS[day.getDay()]}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.dayNum,
+                      isSelected && styles.dayTextActive,
+                      isWeekend && styles.dayTextDisabled,
+                    ]}
+                  >
+                    {day.getDate()}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        {/* Time Slots */}
+        {selectedDay && (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>SELECT TIME</Text>
+            <View style={styles.timeGrid}>
+              {TIME_SLOTS.map((time) => (
+                <TouchableOpacity
+                  key={time}
+                  style={[
+                    styles.timeSlot,
+                    selectedTime === time && styles.timeSlotActive,
+                  ]}
+                  onPress={() => setSelectedTime(time)}
+                >
+                  <Text
+                    style={[
+                      styles.timeSlotText,
+                      selectedTime === time && styles.timeSlotTextActive,
+                    ]}
+                  >
+                    {time}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        )}
+
+        {/* Add-ons */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>ADD-ONS (OPTIONAL)</Text>
+          {addonServices.map((addon) => (
+            <TouchableOpacity
+              key={addon.id}
+              style={[
+                styles.addonRow,
+                addons.includes(addon.id) && styles.addonRowActive,
+              ]}
+              onPress={() => toggleAddon(addon.id)}
+            >
+              <View>
+                <Text style={styles.addonName}>{addon.name}</Text>
+                <Text style={styles.addonDuration}>{addon.duration}</Text>
+              </View>
+              <Text style={styles.addonPrice}>{addon.priceLabel}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {/* Policy Note */}
+        <View style={styles.policyBox}>
+          <Text style={styles.policyText}>
+            A deposit is required to confirm your booking.{"\n"}
+            Cancellations must be made 24 hours in advance.
+          </Text>
+        </View>
+
+        {/* Total + Book Button */}
+        <View style={styles.footer}>
+          <View>
+            <Text style={styles.totalLabel}>TOTAL</Text>
+            <Text style={styles.totalPrice}>from ${totalPrice}</Text>
+          </View>
+          <TouchableOpacity
+            style={[styles.bookBtn, !canBook && styles.bookBtnDisabled]}
+            disabled={!canBook}
+          >
+            <Text style={styles.bookBtnText}>
+              {canBook ? "Request Booking" : "Select Date & Time"}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: colors.cream,
+  },
+  header: {
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.lg,
+    paddingBottom: spacing.sm,
+    borderBottomWidth: 0.5,
+    borderBottomColor: colors.border,
+  },
+  title: {
+    fontFamily: fonts.serif,
+    fontSize: 32,
+    color: colors.charcoal,
+  },
+  subtitle: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: colors.stone,
+    letterSpacing: 1,
+    marginTop: 2,
+  },
+  section: {
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.lg,
+  },
+  sectionLabel: {
+    fontFamily: fonts.sans,
+    fontSize: 9,
+    color: colors.stone,
+    letterSpacing: 2,
+    marginBottom: spacing.sm,
+  },
+  serviceChip: {
+    borderWidth: 0.5,
+    borderColor: colors.border,
+    borderRadius: 12,
+    padding: spacing.sm,
+    marginRight: spacing.sm,
+    width: 130,
+    backgroundColor: colors.white,
+  },
+  serviceChipActive: {
+    backgroundColor: colors.charcoal,
+    borderColor: colors.charcoal,
+  },
+  serviceChipText: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 12,
+    color: colors.charcoal,
+  },
+  serviceChipTextActive: {
+    color: colors.white,
+  },
+  serviceChipPrice: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: colors.gold,
+    marginTop: 2,
+  },
+  serviceChipPriceActive: {
+    color: colors.gold,
+  },
+  dayCard: {
+    width: 52,
+    height: 64,
+    borderRadius: 10,
+    borderWidth: 0.5,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: spacing.sm,
+  },
+  dayCardActive: {
+    backgroundColor: colors.charcoal,
+    borderColor: colors.charcoal,
+  },
+  dayCardDisabled: {
+    backgroundColor: colors.cream,
+    borderColor: colors.border,
+    opacity: 0.4,
+  },
+  dayName: {
+    fontFamily: fonts.sans,
+    fontSize: 10,
+    color: colors.stone,
+  },
+  dayNum: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 16,
+    color: colors.charcoal,
+    marginTop: 2,
+  },
+  dayTextActive: {
+    color: colors.gold,
+  },
+  dayTextDisabled: {
+    color: colors.stone,
+  },
+  timeGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  timeSlot: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 0.5,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+  },
+  timeSlotActive: {
+    backgroundColor: colors.charcoal,
+    borderColor: colors.charcoal,
+  },
+  timeSlotText: {
+    fontFamily: fonts.sans,
+    fontSize: 12,
+    color: colors.charcoal,
+  },
+  timeSlotTextActive: {
+    color: colors.gold,
+  },
+  addonRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: colors.white,
+    borderWidth: 0.5,
+    borderColor: colors.border,
+    borderRadius: 10,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  addonRowActive: {
+    borderColor: colors.gold,
+    backgroundColor: colors.blush,
+  },
+  addonName: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 13,
+    color: colors.charcoal,
+  },
+  addonDuration: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: colors.stone,
+    marginTop: 2,
+  },
+  addonPrice: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 13,
+    color: colors.gold,
+  },
+  policyBox: {
+    margin: spacing.md,
+    marginTop: spacing.lg,
+    backgroundColor: colors.blush,
+    borderRadius: 10,
+    padding: spacing.md,
+  },
+  policyText: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: colors.stone,
+    lineHeight: 18,
+    textAlign: "center",
+  },
+  footer: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    padding: spacing.md,
+    marginBottom: spacing.lg,
+  },
+  totalLabel: {
+    fontFamily: fonts.sans,
+    fontSize: 9,
+    color: colors.stone,
+    letterSpacing: 2,
+  },
+  totalPrice: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 20,
+    color: colors.charcoal,
+    marginTop: 2,
+  },
+  bookBtn: {
+    backgroundColor: colors.gold,
+    borderRadius: 30,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+  },
+  bookBtnDisabled: {
+    backgroundColor: colors.border,
+  },
+  bookBtnText: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 12,
+    color: colors.white,
+    letterSpacing: 1,
+  },
+});
