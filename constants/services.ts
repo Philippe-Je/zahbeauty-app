@@ -74,7 +74,7 @@ export const BUSINESS_INFO = {
   phone: "347-339-3046",
   email: "zahbeauty3@gmail.com",
   hours: "Wed–Sat, 9am–10pm",
-  instagram: "zahbeauty",
-  tiktok: "zahbeauty",
-  pinterest: "zahbeauty",
+  instagram: "",
+  tiktok: "",
+  pinterest: "",
 };
