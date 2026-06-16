@@ -31,9 +31,29 @@ type Profile = {
   phone: string;
 };
 
+type Review = {
+  rating: number;
+  comment: string;
+  improvement: string;
+  created_at: string;
+  service_name: string;
+  profiles: { full_name: string };
+};
+
+const IMPROVEMENT_OPTIONS = [
+  "Wait time was too long",
+  "Service didn't meet expectations",
+  "Communication could be better",
+  "Pricing felt unclear",
+  "Atmosphere/comfort",
+  "Other",
+];
+
 export default function ProfileScreen() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [avgRating, setAvgRating] = useState<number | null>(null);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [passwordLoading, setPasswordLoading] = useState(false);
@@ -42,11 +62,20 @@ export default function ProfileScreen() {
   const [reviewBooking, setReviewBooking] = useState<Booking | null>(null);
   const [rating, setRating] = useState(0);
   const [reviewComment, setReviewComment] = useState("");
+  const [selectedImprovements, setSelectedImprovements] = useState<string[]>(
+    [],
+  );
   const [reviewLoading, setReviewLoading] = useState(false);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelBooking, setCancelBooking] = useState<Booking | null>(null);
+  const [reviewFilter, setReviewFilter] = useState<
+    "all" | "positive" | "critical"
+  >("all");
 
   useEffect(() => {
     fetchProfile();
     fetchBookings();
+    fetchReviews();
   }, []);
 
   async function fetchProfile() {
@@ -67,19 +96,69 @@ export default function ProfileScreen() {
       data: { user },
     } = await supabase.auth.getUser();
     if (!user) return;
-    const { data } = await supabase
+
+    // Fetch bookings
+    const { data: bookingsData } = await supabase
       .from("bookings")
       .select("*")
       .eq("client_id", user.id)
       .order("appointment_date", { ascending: true });
-    if (data) setBookings(data);
+
+    if (!bookingsData) return;
+
+    // Fetch which bookings already have reviews
+    const { data: reviewsData } = await supabase
+      .from("reviews")
+      .select("booking_id")
+      .eq("client_id", user.id);
+
+    const reviewedBookingIds = new Set(
+      (reviewsData ?? []).map((r) => r.booking_id),
+    );
+
+    // Mark each booking with has_review
+    setBookings(
+      bookingsData.map((b) => ({
+        ...b,
+        has_review: reviewedBookingIds.has(b.id),
+      })),
+    );
+  }
+
+  async function fetchReviews() {
+    const { data } = await supabase
+      .from("reviews")
+      .select(
+        "rating, comment, improvement, created_at, service_name, profiles(full_name)",
+      )
+      .order("created_at", { ascending: false });
+    if (data && data.length > 0) {
+      setReviews(data as any);
+      const avg = data.reduce((sum, r) => sum + r.rating, 0) / data.length;
+      setAvgRating(Math.round(avg * 10) / 10);
+    }
+  }
+
+  async function confirmCancel() {
+    if (!cancelBooking) return;
+    const { error } = await supabase
+      .from("bookings")
+      .update({ status: "cancelled" })
+      .eq("id", cancelBooking.id);
+    if (!error) {
+      setBookings((prev) =>
+        prev.map((b) =>
+          b.id === cancelBooking.id ? { ...b, status: "cancelled" } : b,
+        ),
+      );
+    }
+    setShowCancelModal(false);
+    setCancelBooking(null);
   }
 
   async function handleChangePassword() {
     setPasswordLoading(true);
-    const { error } = await supabase.auth.updateUser({
-      password: newPassword,
-    });
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
     setPasswordLoading(false);
     if (error) {
       console.error(error.message);
@@ -92,7 +171,6 @@ export default function ProfileScreen() {
   async function handleSubmitReview() {
     if (!reviewBooking || rating === 0) return;
     setReviewLoading(true);
-
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -103,6 +181,8 @@ export default function ProfileScreen() {
       booking_id: reviewBooking.id,
       rating,
       comment: reviewComment,
+      improvement: selectedImprovements.join(", "),
+      service_name: reviewBooking.service_name,
     });
 
     if (error) {
@@ -111,23 +191,39 @@ export default function ProfileScreen() {
       return;
     }
 
-    // Mark booking as reviewed locally so button disappears
     setBookings((prev) =>
       prev.map((b) =>
         b.id === reviewBooking.id ? { ...b, has_review: true } : b,
       ),
     );
-
+    await fetchReviews();
     setReviewLoading(false);
     setShowReviewModal(false);
     setRating(0);
     setReviewComment("");
+    setSelectedImprovements([]);
     setReviewBooking(null);
   }
 
+  const toggleImprovement = (item: string) => {
+    setSelectedImprovements((prev) =>
+      prev.includes(item) ? prev.filter((i) => i !== item) : [...prev, item],
+    );
+  };
+
   const today = new Date().toISOString().split("T")[0];
-  const upcomingBookings = bookings.filter((b) => b.appointment_date >= today);
-  const pastBookings = bookings.filter((b) => b.appointment_date < today);
+  const upcomingBookings = bookings.filter(
+    (b) => b.appointment_date >= today && b.status !== "cancelled",
+  );
+  const pastBookings = bookings.filter(
+    (b) => b.appointment_date < today || b.status === "cancelled",
+  );
+
+  const filteredReviews = reviews.filter((r) => {
+    if (reviewFilter === "positive") return r.rating >= 4;
+    if (reviewFilter === "critical") return r.rating <= 3;
+    return true;
+  });
 
   const formatDate = (dateStr: string) => {
     const date = new Date(dateStr + "T00:00:00");
@@ -149,6 +245,24 @@ export default function ProfileScreen() {
       default:
         return colors.stone;
     }
+  };
+
+  const renderStars = (count: number) => {
+    return (
+      <View style={styles.starsInline}>
+        {[1, 2, 3, 4, 5].map((s) => (
+          <Text
+            key={s}
+            style={[
+              styles.starSmall,
+              { color: s <= count ? colors.gold : colors.border },
+            ]}
+          >
+            ★
+          </Text>
+        ))}
+      </View>
+    );
   };
 
   return (
@@ -178,8 +292,12 @@ export default function ProfileScreen() {
             <Text style={styles.statLabel}>Clients</Text>
           </View>
           <View style={styles.stat}>
-            <Text style={styles.statNum}>5★</Text>
-            <Text style={styles.statLabel}>Rating</Text>
+            <Text style={styles.statNum}>
+              {avgRating ? `${avgRating}★` : "—"}
+            </Text>
+            <Text style={styles.statLabel}>
+              {reviews.length > 0 ? `${reviews.length} Reviews` : "Rating"}
+            </Text>
           </View>
         </View>
 
@@ -214,8 +332,6 @@ export default function ProfileScreen() {
         {/* My Appointments */}
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>MY APPOINTMENTS</Text>
-
-          {/* Tabs */}
           <View style={styles.tabRow}>
             <TouchableOpacity
               style={[styles.tab, activeTab === "upcoming" && styles.tabActive]}
@@ -245,7 +361,6 @@ export default function ProfileScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Booking Cards */}
           {(activeTab === "upcoming" ? upcomingBookings : pastBookings)
             .length === 0 ? (
             <View style={styles.emptyState}>
@@ -276,17 +391,31 @@ export default function ProfileScreen() {
                       {booking.status.charAt(0).toUpperCase() +
                         booking.status.slice(1)}
                     </Text>
-                    {activeTab === "past" && !booking.has_review && (
-                      <TouchableOpacity
-                        style={styles.reviewBtn}
-                        onPress={() => {
-                          setReviewBooking(booking);
-                          setShowReviewModal(true);
-                        }}
-                      >
-                        <Text style={styles.reviewBtnText}>Leave Review</Text>
-                      </TouchableOpacity>
-                    )}
+                    {activeTab === "upcoming" &&
+                      booking.status !== "cancelled" && (
+                        <TouchableOpacity
+                          style={styles.cancelBtn}
+                          onPress={() => {
+                            setCancelBooking(booking);
+                            setShowCancelModal(true);
+                          }}
+                        >
+                          <Text style={styles.cancelBtnText}>Cancel</Text>
+                        </TouchableOpacity>
+                      )}
+                    {activeTab === "past" &&
+                      !booking.has_review &&
+                      booking.status !== "cancelled" && (
+                        <TouchableOpacity
+                          style={styles.reviewBtn}
+                          onPress={() => {
+                            setReviewBooking(booking);
+                            setShowReviewModal(true);
+                          }}
+                        >
+                          <Text style={styles.reviewBtnText}>Leave Review</Text>
+                        </TouchableOpacity>
+                      )}
                     {activeTab === "past" && booking.has_review && (
                       <Text style={styles.reviewedText}>✓ Reviewed</Text>
                     )}
@@ -309,6 +438,104 @@ export default function ProfileScreen() {
             hair for friends and family, and over time grew into a confident
             professional dedicated to making every client feel beautiful.
           </Text>
+        </View>
+
+        {/* Client Reviews */}
+        <View style={styles.section}>
+          <View style={styles.reviewHeaderRow}>
+            <Text style={styles.sectionLabel}>
+              {avgRating
+                ? `CLIENT REVIEWS · ${avgRating}★ · ${reviews.length} TOTAL`
+                : "CLIENT REVIEWS"}
+            </Text>
+          </View>
+
+          {/* Review Filter Pills */}
+          {reviews.length > 0 && (
+            <View style={styles.filterRow}>
+              {(["all", "positive", "critical"] as const).map((f) => (
+                <TouchableOpacity
+                  key={f}
+                  style={[
+                    styles.filterPill,
+                    reviewFilter === f && styles.filterPillActive,
+                  ]}
+                  onPress={() => setReviewFilter(f)}
+                >
+                  <Text
+                    style={[
+                      styles.filterPillText,
+                      reviewFilter === f && styles.filterPillTextActive,
+                    ]}
+                  >
+                    {f === "all"
+                      ? `All (${reviews.length})`
+                      : f === "positive"
+                        ? `★ 4-5 (${reviews.filter((r) => r.rating >= 4).length})`
+                        : `★ 1-3 (${reviews.filter((r) => r.rating <= 3).length})`}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+
+          {filteredReviews.length === 0 ? (
+            <View style={styles.emptyState}>
+              <Text style={styles.emptyText}>No reviews yet</Text>
+            </View>
+          ) : (
+            filteredReviews.map((review, i) => (
+              <View
+                key={i}
+                style={[
+                  styles.reviewCard,
+                  review.rating <= 3 && styles.reviewCardCritical,
+                ]}
+              >
+                {/* Review Header */}
+                <View style={styles.reviewHeader}>
+                  <View>
+                    <Text style={styles.reviewName}>
+                      {(review.profiles as any)?.full_name ?? "Client"}
+                    </Text>
+                    <Text style={styles.reviewService}>
+                      {review.service_name}
+                    </Text>
+                  </View>
+                  <View style={styles.reviewRatingWrap}>
+                    {renderStars(review.rating)}
+                    <Text style={styles.reviewRatingNum}>
+                      {review.rating}/5
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Comment */}
+                {review.comment ? (
+                  <Text style={styles.reviewComment}>"{review.comment}"</Text>
+                ) : null}
+
+                {/* Improvement tags for low ratings */}
+                {review.improvement ? (
+                  <View style={styles.improvementTags}>
+                    {review.improvement.split(", ").map((tag, j) => (
+                      <View key={j} style={styles.improvementTag}>
+                        <Text style={styles.improvementTagText}>{tag}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+
+                <Text style={styles.reviewDate}>
+                  {new Date(review.created_at).toLocaleDateString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                  })}
+                </Text>
+              </View>
+            ))
+          )}
         </View>
 
         {/* Contact */}
@@ -445,6 +672,67 @@ export default function ProfileScreen() {
         </View>
       </Modal>
 
+      {/* Cancel Confirmation Modal */}
+      <Modal
+        visible={showCancelModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowCancelModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View
+              style={[styles.modalAccent, { backgroundColor: "#C0392B" }]}
+            />
+            <Text style={styles.modalTitle}>Cancel Appointment</Text>
+            <Text style={styles.modalSubtitle}>
+              {cancelBooking?.service_name}
+            </Text>
+            <View style={styles.modalSummary}>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalRowLabel}>Date</Text>
+                <Text style={styles.modalRowValue}>
+                  {cancelBooking
+                    ? formatDate(cancelBooking.appointment_date)
+                    : ""}
+                </Text>
+              </View>
+              <View style={styles.modalDivider} />
+              <View style={styles.modalRow}>
+                <Text style={styles.modalRowLabel}>Time</Text>
+                <Text style={styles.modalRowValue}>
+                  {cancelBooking?.appointment_time}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.modalNote}>
+              Cancellations must be made 24 hours in advance.{"\n"}
+              No-shows will forfeit their deposit.
+            </Text>
+            <TouchableOpacity
+              style={[
+                styles.modalBtn,
+                { backgroundColor: "#C0392B", marginTop: spacing.md },
+              ]}
+              onPress={confirmCancel}
+            >
+              <Text style={[styles.modalBtnText, { color: colors.white }]}>
+                Cancel Appointment
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.modalCancelBtn}
+              onPress={() => {
+                setShowCancelModal(false);
+                setCancelBooking(null);
+              }}
+            >
+              <Text style={styles.modalCancelText}>Keep Appointment</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       {/* Review Modal */}
       <Modal
         visible={showReviewModal}
@@ -453,64 +741,123 @@ export default function ProfileScreen() {
         onRequestClose={() => setShowReviewModal(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalAccent} />
-            <Text style={styles.modalTitle}>Leave a Review</Text>
-            <Text style={styles.modalSubtitle}>
-              {reviewBooking?.service_name}
-            </Text>
-
-            {/* Star Rating */}
-            <View style={styles.starsRow}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <TouchableOpacity key={star} onPress={() => setRating(star)}>
-                  <Text
-                    style={[
-                      styles.star,
-                      { color: star <= rating ? colors.gold : colors.border },
-                    ]}
-                  >
-                    ★
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            {/* Comment */}
-            <TextInput
-              style={styles.reviewInput}
-              placeholder="Share your experience (optional)"
-              placeholderTextColor={colors.stone}
-              value={reviewComment}
-              onChangeText={setReviewComment}
-              multiline
-              numberOfLines={3}
-            />
-
-            <TouchableOpacity
-              style={[
-                styles.modalBtn,
-                (rating === 0 || reviewLoading) && { opacity: 0.5 },
-              ]}
-              onPress={handleSubmitReview}
-              disabled={rating === 0 || reviewLoading}
-            >
-              <Text style={styles.modalBtnText}>
-                {reviewLoading ? "Submitting..." : "Submit Review"}
+          <ScrollView>
+            <View style={[styles.modalCard, { marginVertical: 40 }]}>
+              <View style={styles.modalAccent} />
+              <Text style={styles.modalTitle}>Leave a Review</Text>
+              <Text style={styles.modalSubtitle}>
+                {reviewBooking?.service_name}
               </Text>
-            </TouchableOpacity>
 
-            <TouchableOpacity
-              style={styles.modalCancelBtn}
-              onPress={() => {
-                setShowReviewModal(false);
-                setRating(0);
-                setReviewComment("");
-              }}
-            >
-              <Text style={styles.modalCancelText}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
+              {/* Star Rating */}
+              <View style={styles.starsRow}>
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <TouchableOpacity key={star} onPress={() => setRating(star)}>
+                    <Text
+                      style={[
+                        styles.star,
+                        { color: star <= rating ? colors.gold : colors.border },
+                      ]}
+                    >
+                      ★
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Rating label */}
+              {rating > 0 && (
+                <Text style={styles.ratingLabel}>
+                  {rating === 5
+                    ? "Amazing experience!"
+                    : rating === 4
+                      ? "Great service!"
+                      : rating === 3
+                        ? "It was okay"
+                        : rating === 2
+                          ? "Could be better"
+                          : "Not satisfied"}
+                </Text>
+              )}
+
+              {/* Comment */}
+              <TextInput
+                style={styles.reviewInput}
+                placeholder={
+                  rating >= 4
+                    ? "Share what you loved about your experience..."
+                    : rating > 0
+                      ? "Tell us what happened..."
+                      : "Share your experience (optional)"
+                }
+                placeholderTextColor={colors.stone}
+                value={reviewComment}
+                onChangeText={setReviewComment}
+                multiline
+                numberOfLines={3}
+              />
+
+              {/* Low rating extra options */}
+              {rating > 0 && rating <= 3 && (
+                <View style={styles.improvementSection}>
+                  <Text style={styles.improvementTitle}>
+                    What could we improve?
+                  </Text>
+                  <Text style={styles.improvementSubtitle}>
+                    Select all that apply
+                  </Text>
+                  <View style={styles.improvementGrid}>
+                    {IMPROVEMENT_OPTIONS.map((option) => (
+                      <TouchableOpacity
+                        key={option}
+                        style={[
+                          styles.improvementOption,
+                          selectedImprovements.includes(option) &&
+                            styles.improvementOptionActive,
+                        ]}
+                        onPress={() => toggleImprovement(option)}
+                      >
+                        <Text
+                          style={[
+                            styles.improvementOptionText,
+                            selectedImprovements.includes(option) &&
+                              styles.improvementOptionTextActive,
+                          ]}
+                        >
+                          {option}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              )}
+
+              <TouchableOpacity
+                style={[
+                  styles.modalBtn,
+                  (rating === 0 || reviewLoading) && { opacity: 0.5 },
+                ]}
+                onPress={handleSubmitReview}
+                disabled={rating === 0 || reviewLoading}
+              >
+                <Text style={styles.modalBtnText}>
+                  {reviewLoading ? "Submitting..." : "Submit Review"}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => {
+                  setShowReviewModal(false);
+                  setRating(0);
+                  setReviewComment("");
+                  setSelectedImprovements([]);
+                }}
+              >
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
         </View>
       </Modal>
     </SafeAreaView>
@@ -518,20 +865,13 @@ export default function ProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.cream,
-  },
+  container: { flex: 1, backgroundColor: colors.cream },
   hero: {
     backgroundColor: colors.charcoal,
     alignItems: "center",
     paddingVertical: 32,
   },
-  logo: {
-    width: 120,
-    height: 90,
-    marginBottom: spacing.sm,
-  },
+  logo: { width: 120, height: 90, marginBottom: spacing.sm },
   stylistName: {
     fontFamily: fonts.serif,
     fontSize: 24,
@@ -551,11 +891,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
     backgroundColor: colors.white,
   },
-  stat: {
-    flex: 1,
-    alignItems: "center",
-    paddingVertical: spacing.md,
-  },
+  stat: { flex: 1, alignItems: "center", paddingVertical: spacing.md },
   statBorder: {
     borderLeftWidth: 0.5,
     borderRightWidth: 0.5,
@@ -573,10 +909,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
     letterSpacing: 1,
   },
-  section: {
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.lg,
-  },
+  section: { paddingHorizontal: spacing.md, paddingTop: spacing.lg },
   sectionLabel: {
     fontFamily: fonts.sans,
     fontSize: 9,
@@ -603,11 +936,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     padding: spacing.md,
   },
-  contactLabel: {
-    fontFamily: fonts.sans,
-    fontSize: 12,
-    color: colors.stone,
-  },
+  contactLabel: { fontFamily: fonts.sans, fontSize: 12, color: colors.stone },
   contactValue: {
     fontFamily: fonts.sansMedium,
     fontSize: 12,
@@ -620,10 +949,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.border,
     marginHorizontal: spacing.md,
   },
-  socialRow: {
-    flexDirection: "row",
-    gap: 8,
-  },
+  socialRow: { flexDirection: "row", gap: 8 },
   socialBtn: {
     flex: 1,
     backgroundColor: colors.white,
@@ -668,23 +994,10 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
     overflow: "hidden",
   },
-  tab: {
-    flex: 1,
-    paddingVertical: 10,
-    alignItems: "center",
-  },
-  tabActive: {
-    backgroundColor: colors.charcoal,
-  },
-  tabText: {
-    fontFamily: fonts.sans,
-    fontSize: 12,
-    color: colors.stone,
-  },
-  tabTextActive: {
-    color: colors.gold,
-    fontFamily: fonts.sansMedium,
-  },
+  tab: { flex: 1, paddingVertical: 10, alignItems: "center" },
+  tabActive: { backgroundColor: colors.charcoal },
+  tabText: { fontFamily: fonts.sans, fontSize: 12, color: colors.stone },
+  tabTextActive: { color: colors.gold, fontFamily: fonts.sansMedium },
   bookingCard: {
     backgroundColor: colors.white,
     borderWidth: 0.5,
@@ -696,9 +1009,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
   },
-  bookingLeft: {
-    flex: 1,
-  },
+  bookingLeft: { flex: 1 },
   bookingService: {
     fontFamily: fonts.sansMedium,
     fontSize: 13,
@@ -714,6 +1025,21 @@ const styles = StyleSheet.create({
     fontFamily: fonts.sans,
     fontSize: 10,
     marginTop: 4,
+    letterSpacing: 0.5,
+  },
+  cancelBtn: {
+    marginTop: 6,
+    borderWidth: 0.5,
+    borderColor: "#C0392B",
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    alignSelf: "flex-start",
+  },
+  cancelBtnText: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 10,
+    color: "#C0392B",
     letterSpacing: 0.5,
   },
   reviewBtn: {
@@ -749,11 +1075,90 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     alignItems: "center",
   },
-  emptyText: {
+  emptyText: { fontFamily: fonts.sans, fontSize: 12, color: colors.stone },
+  reviewHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  filterRow: { flexDirection: "row", gap: 8, marginBottom: spacing.sm },
+  filterPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 20,
+    borderWidth: 0.5,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+  },
+  filterPillActive: {
+    backgroundColor: colors.charcoal,
+    borderColor: colors.charcoal,
+  },
+  filterPillText: { fontFamily: fonts.sans, fontSize: 10, color: colors.stone },
+  filterPillTextActive: { color: colors.gold },
+  reviewCard: {
+    backgroundColor: colors.white,
+    borderWidth: 0.5,
+    borderColor: colors.border,
+    borderRadius: 12,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  reviewCardCritical: { borderColor: "#E8C4C4", backgroundColor: "#FFF8F8" },
+  reviewHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: 6,
+  },
+  reviewName: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 13,
+    color: colors.charcoal,
+  },
+  reviewService: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: colors.stone,
+    marginTop: 2,
+  },
+  reviewRatingWrap: { alignItems: "flex-end" },
+  starsInline: { flexDirection: "row", gap: 1 },
+  starSmall: { fontSize: 12 },
+  reviewRatingNum: {
+    fontFamily: fonts.sans,
+    fontSize: 10,
+    color: colors.stone,
+    marginTop: 2,
+  },
+  reviewComment: {
     fontFamily: fonts.sans,
     fontSize: 12,
-    color: colors.stone,
+    color: colors.charcoal,
+    lineHeight: 18,
+    marginBottom: 6,
+    fontStyle: "italic",
   },
+  improvementTags: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginBottom: 6,
+  },
+  improvementTag: {
+    backgroundColor: "#FFF0F0",
+    borderWidth: 0.5,
+    borderColor: "#E8C4C4",
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  improvementTagText: {
+    fontFamily: fonts.sans,
+    fontSize: 10,
+    color: "#C0392B",
+  },
+  reviewDate: { fontFamily: fonts.sans, fontSize: 10, color: colors.stone },
   modalOverlay: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.5)",
@@ -767,10 +1172,7 @@ const styles = StyleSheet.create({
     width: "100%",
     overflow: "hidden",
   },
-  modalAccent: {
-    height: 4,
-    backgroundColor: colors.gold,
-  },
+  modalAccent: { height: 4, backgroundColor: colors.gold },
   modalTitle: {
     fontFamily: fonts.serif,
     fontSize: 28,
@@ -812,14 +1214,47 @@ const styles = StyleSheet.create({
     color: colors.gold,
     letterSpacing: 1,
   },
-  modalCancelBtn: {
-    paddingVertical: spacing.md,
-    alignItems: "center",
-  },
+  modalCancelBtn: { paddingVertical: spacing.md, alignItems: "center" },
   modalCancelText: {
     fontFamily: fonts.sans,
     fontSize: 13,
     color: colors.stone,
+  },
+  modalSummary: {
+    backgroundColor: colors.white,
+    borderWidth: 0.5,
+    borderColor: colors.border,
+    borderRadius: 12,
+    margin: spacing.md,
+    marginTop: spacing.lg,
+    overflow: "hidden",
+  },
+  modalRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    padding: spacing.md,
+  },
+  modalRowLabel: { fontFamily: fonts.sans, fontSize: 12, color: colors.stone },
+  modalRowValue: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 12,
+    color: colors.charcoal,
+    maxWidth: "60%",
+    textAlign: "right",
+  },
+  modalDivider: {
+    height: 0.5,
+    backgroundColor: colors.border,
+    marginHorizontal: spacing.md,
+  },
+  modalNote: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: colors.stone,
+    textAlign: "center",
+    lineHeight: 18,
+    paddingHorizontal: spacing.lg,
   },
   starsRow: {
     flexDirection: "row",
@@ -827,8 +1262,13 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: spacing.md,
   },
-  star: {
-    fontSize: 40,
+  star: { fontSize: 40 },
+  ratingLabel: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 13,
+    color: colors.charcoal,
+    textAlign: "center",
+    marginBottom: spacing.sm,
   },
   reviewInput: {
     backgroundColor: colors.white,
@@ -844,4 +1284,39 @@ const styles = StyleSheet.create({
     minHeight: 80,
     textAlignVertical: "top",
   },
+  improvementSection: {
+    marginHorizontal: spacing.md,
+    marginBottom: spacing.md,
+  },
+  improvementTitle: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 13,
+    color: colors.charcoal,
+    marginBottom: 2,
+  },
+  improvementSubtitle: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: colors.stone,
+    marginBottom: spacing.sm,
+  },
+  improvementGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  improvementOption: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 20,
+    borderWidth: 0.5,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+  },
+  improvementOptionActive: {
+    backgroundColor: colors.charcoal,
+    borderColor: colors.charcoal,
+  },
+  improvementOptionText: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: colors.stone,
+  },
+  improvementOptionTextActive: { color: colors.gold },
 });
