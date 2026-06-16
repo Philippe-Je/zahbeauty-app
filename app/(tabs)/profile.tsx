@@ -1,6 +1,7 @@
 import { POLICIES } from "@/constants/policies";
 import { BUSINESS_INFO } from "@/constants/services";
 import { colors, fonts, spacing } from "@/constants/theme";
+import { supabase } from "@/lib/supabase";
 import {
   Image,
   Linking,
@@ -136,6 +137,18 @@ export default function ProfileScreen() {
           </View>
         </View>
 
+        {/* Sign Out */}
+        <View style={styles.section}>
+          <TouchableOpacity
+            style={styles.logoutBtn}
+            onPress={async () => {
+              await supabase.auth.signOut();
+            }}
+          >
+            <Text style={styles.logoutText}>Sign Out</Text>
+          </TouchableOpacity>
+        </View>
+
         <View style={{ height: spacing.xl }} />
       </ScrollView>
     </SafeAreaView>
@@ -269,5 +282,19 @@ const styles = StyleSheet.create({
     color: colors.charcoal,
     padding: spacing.md,
     lineHeight: 18,
+  },
+  logoutBtn: {
+    borderWidth: 0.5,
+    borderColor: colors.border,
+    borderRadius: 30,
+    paddingVertical: 14,
+    alignItems: "center",
+    backgroundColor: colors.white,
+  },
+  logoutText: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 13,
+    color: colors.stone,
+    letterSpacing: 1,
   },
 });

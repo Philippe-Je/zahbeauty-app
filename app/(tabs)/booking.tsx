@@ -1,7 +1,9 @@
 import { SERVICES } from "@/constants/services";
 import { colors, fonts, spacing } from "@/constants/theme";
+import { supabase } from "@/lib/supabase";
 import { useState } from "react";
 import {
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -40,6 +42,8 @@ export default function BookingScreen() {
   const [selectedDay, setSelectedDay] = useState<Date | null>(null);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
   const [addons, setAddons] = useState<string[]>([]);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   const addonServices = SERVICES.filter((s) => s.category === "addon");
   const calendarDays = getCalendarDays();
@@ -50,14 +54,63 @@ export default function BookingScreen() {
     );
   };
 
-  const totalPrice =
-    selectedService.price +
-    addons.reduce((sum, id) => {
-      const addon = addonServices.find((a) => a.id === id);
-      return sum + (addon?.price ?? 0);
-    }, 0);
+  const addonTotal = addons.reduce((sum, id) => {
+    const addon = addonServices.find((a) => a.id === id);
+    return sum + (addon?.price ?? 0);
+  }, 0);
 
+  const totalPrice = selectedService.price + addonTotal;
   const canBook = selectedDay && selectedTime;
+
+  const formatDate = (date: Date) => {
+    return date.toLocaleDateString("en-US", {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+    });
+  };
+
+  async function handleBooking() {
+    setLoading(true);
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      setLoading(false);
+      return;
+    }
+
+    const formattedDate = selectedDay!.toISOString().split("T")[0];
+
+    const { error } = await supabase.from("bookings").insert({
+      client_id: user.id,
+      service_id: selectedService.id,
+      service_name: selectedService.name,
+      appointment_date: formattedDate,
+      appointment_time: selectedTime,
+      addons: addons,
+      total_price: totalPrice,
+      status: "pending",
+      deposit_paid: false,
+    });
+
+    setLoading(false);
+
+    if (error) {
+      console.error(error.message);
+      return;
+    }
+
+    setShowConfirm(true);
+  }
+
+  function handleConfirmClose() {
+    setShowConfirm(false);
+    setSelectedDay(null);
+    setSelectedTime(null);
+    setAddons([]);
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -212,14 +265,75 @@ export default function BookingScreen() {
           </View>
           <TouchableOpacity
             style={[styles.bookBtn, !canBook && styles.bookBtnDisabled]}
-            disabled={!canBook}
+            disabled={!canBook || loading}
+            onPress={handleBooking}
           >
             <Text style={styles.bookBtnText}>
-              {canBook ? "Request Booking" : "Select Date & Time"}
+              {loading
+                ? "Booking..."
+                : canBook
+                  ? "Request Booking"
+                  : "Select Date & Time"}
             </Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
+
+      {/* Custom Confirmation Modal */}
+      <Modal
+        visible={showConfirm}
+        transparent
+        animationType="fade"
+        onRequestClose={handleConfirmClose}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            {/* Gold accent bar */}
+            <View style={styles.modalAccent} />
+
+            <Text style={styles.modalTitle}>Booking Requested</Text>
+
+            {/* Booking summary */}
+            <View style={styles.modalSummary}>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalRowLabel}>Service</Text>
+                <Text style={styles.modalRowValue}>{selectedService.name}</Text>
+              </View>
+              <View style={styles.modalDivider} />
+              <View style={styles.modalRow}>
+                <Text style={styles.modalRowLabel}>Date</Text>
+                <Text style={styles.modalRowValue}>
+                  {selectedDay ? formatDate(selectedDay) : ""}
+                </Text>
+              </View>
+              <View style={styles.modalDivider} />
+              <View style={styles.modalRow}>
+                <Text style={styles.modalRowLabel}>Time</Text>
+                <Text style={styles.modalRowValue}>{selectedTime}</Text>
+              </View>
+              <View style={styles.modalDivider} />
+              <View style={styles.modalRow}>
+                <Text style={styles.modalRowLabel}>Total</Text>
+                <Text style={[styles.modalRowValue, { color: colors.gold }]}>
+                  from ${totalPrice}
+                </Text>
+              </View>
+            </View>
+
+            <Text style={styles.modalNote}>
+              Freedza will confirm your appointment shortly. A deposit will be
+              required to secure your booking.
+            </Text>
+
+            <TouchableOpacity
+              style={styles.modalBtn}
+              onPress={handleConfirmClose}
+            >
+              <Text style={styles.modalBtnText}>Done</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -429,5 +543,86 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.white,
     letterSpacing: 1,
+  },
+  // Modal styles
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.5)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: spacing.lg,
+  },
+  modalCard: {
+    backgroundColor: colors.cream,
+    borderRadius: 20,
+    width: "100%",
+    overflow: "hidden",
+  },
+  modalAccent: {
+    height: 4,
+    backgroundColor: colors.gold,
+  },
+  modalTitle: {
+    fontFamily: fonts.serif,
+    fontSize: 28,
+    color: colors.charcoal,
+    textAlign: "center",
+    paddingTop: spacing.lg,
+    paddingHorizontal: spacing.lg,
+  },
+  modalSummary: {
+    backgroundColor: colors.white,
+    borderWidth: 0.5,
+    borderColor: colors.border,
+    borderRadius: 12,
+    margin: spacing.md,
+    marginTop: spacing.lg,
+    overflow: "hidden",
+  },
+  modalRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    padding: spacing.md,
+  },
+  modalRowLabel: {
+    fontFamily: fonts.sans,
+    fontSize: 12,
+    color: colors.stone,
+  },
+  modalRowValue: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 12,
+    color: colors.charcoal,
+    maxWidth: "60%",
+    textAlign: "right",
+  },
+  modalDivider: {
+    height: 0.5,
+    backgroundColor: colors.border,
+    marginHorizontal: spacing.md,
+  },
+  modalNote: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: colors.stone,
+    textAlign: "center",
+    lineHeight: 18,
+    paddingHorizontal: spacing.lg,
+    marginTop: spacing.sm,
+  },
+  modalBtn: {
+    backgroundColor: colors.charcoal,
+    borderRadius: 30,
+    paddingVertical: 14,
+    alignItems: "center",
+    margin: spacing.lg,
+    marginTop: spacing.md,
+  },
+  modalBtnText: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 13,
+    color: colors.gold,
+    letterSpacing: 2,
   },
 });
