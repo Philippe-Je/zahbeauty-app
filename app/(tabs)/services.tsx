@@ -130,7 +130,6 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   filterRow: {
-    maxHeight: 48,
     borderBottomWidth: 0.5,
     borderBottomColor: colors.border,
   },

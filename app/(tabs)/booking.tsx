@@ -77,9 +77,7 @@ export default function BookingScreen() {
 
   async function handleBooking() {
     setLoading(true);
-
     try {
-      // 1. Get the current user
       const {
         data: { user },
       } = await supabase.auth.getUser();
@@ -88,13 +86,11 @@ export default function BookingScreen() {
         return;
       }
 
-      // 2. Create a payment intent via Supabase Edge Function
       const clientSecret = await createPaymentIntent(
         depositAmount,
         `ZahBeauty deposit – ${selectedService.name}`,
       );
 
-      // 3. Initialize Stripe payment sheet
       const { error: initError } = await initPaymentSheet({
         merchantDisplayName: "ZahBeauty",
         paymentIntentClientSecret: clientSecret,
@@ -118,11 +114,9 @@ export default function BookingScreen() {
         return;
       }
 
-      // 4. Present the payment sheet to the user
       const { error: paymentError } = await presentPaymentSheet();
 
       if (paymentError) {
-        // User cancelled or payment failed — don't save booking
         if (paymentError.code !== "Canceled") {
           Alert.alert("Payment failed", paymentError.message);
         }
@@ -130,7 +124,6 @@ export default function BookingScreen() {
         return;
       }
 
-      // 5. Payment succeeded — save booking to Supabase
       const formattedDate = selectedDay!.toISOString().split("T")[0];
       const { error: dbError } = await supabase.from("bookings").insert({
         client_id: user.id,
@@ -175,9 +168,17 @@ export default function BookingScreen() {
         </View>
 
         {/* Service Picker */}
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>SELECT SERVICE</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <View style={styles.serviceSection}>
+          <Text
+            style={[styles.sectionLabel, { paddingHorizontal: spacing.md }]}
+          >
+            SELECT SERVICE
+          </Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.serviceChipContainer}
+          >
             {bookableServices.map((service) => (
               <TouchableOpacity
                 key={service.id}
@@ -404,7 +405,18 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     marginTop: 2,
   },
-  section: { paddingHorizontal: spacing.md, paddingTop: spacing.lg },
+  // Service section has no horizontal padding — ScrollView handles it
+  serviceSection: {
+    paddingTop: spacing.lg,
+  },
+  serviceChipContainer: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: 4,
+  },
+  section: {
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.lg,
+  },
   sectionLabel: {
     fontFamily: fonts.sans,
     fontSize: 9,
