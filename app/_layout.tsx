@@ -5,6 +5,7 @@ import {
   DMSans_500Medium,
   useFonts,
 } from "@expo-google-fonts/dm-sans";
+import { StripeProvider } from "@stripe/stripe-react-native";
 import { Session } from "@supabase/supabase-js";
 import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
@@ -25,15 +26,12 @@ export default function RootLayout() {
   const router = useRouter();
   const segments = useSegments();
 
-  // Listen for auth state changes
   useEffect(() => {
-    // Get current session on app load
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
       setAuthReady(true);
     });
 
-    // Listen for login/logout events
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -43,17 +41,14 @@ export default function RootLayout() {
     return () => subscription.unsubscribe();
   }, []);
 
-  // Redirect based on auth state
   useEffect(() => {
     if (!authReady || !loaded) return;
 
     const inAuthGroup = segments[0] === "auth";
 
     if (!session && !inAuthGroup) {
-      // Not logged in, send to login
       router.replace("/auth/login" as any);
     } else if (session && inAuthGroup) {
-      // Logged in, send to main app
       router.replace("/(tabs)");
     }
   }, [session, authReady, loaded, segments]);
@@ -65,10 +60,15 @@ export default function RootLayout() {
   if (!loaded || !authReady) return null;
 
   return (
-    <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="(tabs)" />
-      <Stack.Screen name="auth/login" />
-      <Stack.Screen name="auth/signup" />
-    </Stack>
+    <StripeProvider
+      publishableKey={process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY ?? ""}
+      merchantIdentifier="merchant.com.zahbeauty"
+    >
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="auth/login" />
+        <Stack.Screen name="auth/signup" />
+      </Stack>
+    </StripeProvider>
   );
 }

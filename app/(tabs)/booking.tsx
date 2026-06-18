@@ -1,8 +1,11 @@
 import { SERVICES } from "@/constants/services";
 import { colors, fonts, spacing } from "@/constants/theme";
+import { calculateDeposit, createPaymentIntent } from "@/lib/stripe";
 import { supabase } from "@/lib/supabase";
+import { useStripe } from "@stripe/stripe-react-native";
 import { useState } from "react";
 import {
+  Alert,
   Modal,
   ScrollView,
   StyleSheet,
@@ -37,6 +40,7 @@ function getCalendarDays() {
 }
 
 export default function BookingScreen() {
+  const { initPaymentSheet, presentPaymentSheet } = useStripe();
   const bookableServices = SERVICES.filter((s) => s.category !== "addon");
   const [selectedService, setSelectedService] = useState(bookableServices[0]);
   const [selectedDay, setSelectedDay] = useState<Date | null>(null);
@@ -60,6 +64,7 @@ export default function BookingScreen() {
   }, 0);
 
   const totalPrice = selectedService.price + addonTotal;
+  const depositAmount = calculateDeposit(totalPrice);
   const canBook = selectedDay && selectedTime;
 
   const formatDate = (date: Date) => {
@@ -72,37 +77,85 @@ export default function BookingScreen() {
 
   async function handleBooking() {
     setLoading(true);
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
 
-    if (!user) {
+    try {
+      // 1. Get the current user
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) {
+        setLoading(false);
+        return;
+      }
+
+      // 2. Create a payment intent via Supabase Edge Function
+      const clientSecret = await createPaymentIntent(
+        depositAmount,
+        `ZahBeauty deposit – ${selectedService.name}`,
+      );
+
+      // 3. Initialize Stripe payment sheet
+      const { error: initError } = await initPaymentSheet({
+        merchantDisplayName: "ZahBeauty",
+        paymentIntentClientSecret: clientSecret,
+        defaultBillingDetails: { name: user.email },
+        appearance: {
+          colors: {
+            primary: colors.gold,
+            background: colors.cream,
+            componentBackground: colors.white,
+            componentBorder: colors.border,
+            componentDivider: colors.border,
+            primaryText: colors.charcoal,
+            secondaryText: colors.stone,
+          },
+        },
+      });
+
+      if (initError) {
+        Alert.alert("Error", initError.message);
+        setLoading(false);
+        return;
+      }
+
+      // 4. Present the payment sheet to the user
+      const { error: paymentError } = await presentPaymentSheet();
+
+      if (paymentError) {
+        // User cancelled or payment failed — don't save booking
+        if (paymentError.code !== "Canceled") {
+          Alert.alert("Payment failed", paymentError.message);
+        }
+        setLoading(false);
+        return;
+      }
+
+      // 5. Payment succeeded — save booking to Supabase
+      const formattedDate = selectedDay!.toISOString().split("T")[0];
+      const { error: dbError } = await supabase.from("bookings").insert({
+        client_id: user.id,
+        service_id: selectedService.id,
+        service_name: selectedService.name,
+        appointment_date: formattedDate,
+        appointment_time: selectedTime,
+        addons: addons,
+        total_price: totalPrice,
+        status: "pending",
+        deposit_paid: true,
+      });
+
+      if (dbError) {
+        console.error(dbError.message);
+        setLoading(false);
+        return;
+      }
+
+      setShowConfirm(true);
+    } catch (err: any) {
+      Alert.alert("Error", err.message || "Something went wrong");
+    } finally {
       setLoading(false);
-      return;
     }
-
-    const formattedDate = selectedDay!.toISOString().split("T")[0];
-
-    const { error } = await supabase.from("bookings").insert({
-      client_id: user.id,
-      service_id: selectedService.id,
-      service_name: selectedService.name,
-      appointment_date: formattedDate,
-      appointment_time: selectedTime,
-      addons: addons,
-      total_price: totalPrice,
-      status: "pending",
-      deposit_paid: false,
-    });
-
-    setLoading(false);
-
-    if (error) {
-      console.error(error.message);
-      return;
-    }
-
-    setShowConfirm(true);
   }
 
   function handleConfirmClose() {
@@ -252,7 +305,8 @@ export default function BookingScreen() {
         {/* Policy Note */}
         <View style={styles.policyBox}>
           <Text style={styles.policyText}>
-            A deposit is required to confirm your booking.{"\n"}
+            A {Math.round((depositAmount / totalPrice) * 100)}% deposit ($
+            {depositAmount}) is required to confirm your booking.{"\n"}
             Cancellations must be made 24 hours in advance.
           </Text>
         </View>
@@ -262,6 +316,7 @@ export default function BookingScreen() {
           <View>
             <Text style={styles.totalLabel}>TOTAL</Text>
             <Text style={styles.totalPrice}>from ${totalPrice}</Text>
+            <Text style={styles.depositLabel}>Deposit: ${depositAmount}</Text>
           </View>
           <TouchableOpacity
             style={[styles.bookBtn, !canBook && styles.bookBtnDisabled]}
@@ -270,16 +325,16 @@ export default function BookingScreen() {
           >
             <Text style={styles.bookBtnText}>
               {loading
-                ? "Booking..."
+                ? "Processing..."
                 : canBook
-                  ? "Request Booking"
+                  ? "Pay Deposit"
                   : "Select Date & Time"}
             </Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
 
-      {/* Custom Confirmation Modal */}
+      {/* Confirmation Modal */}
       <Modal
         visible={showConfirm}
         transparent
@@ -288,12 +343,8 @@ export default function BookingScreen() {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-            {/* Gold accent bar */}
             <View style={styles.modalAccent} />
-
-            <Text style={styles.modalTitle}>Booking Requested</Text>
-
-            {/* Booking summary */}
+            <Text style={styles.modalTitle}>Booking Confirmed</Text>
             <View style={styles.modalSummary}>
               <View style={styles.modalRow}>
                 <Text style={styles.modalRowLabel}>Service</Text>
@@ -313,18 +364,16 @@ export default function BookingScreen() {
               </View>
               <View style={styles.modalDivider} />
               <View style={styles.modalRow}>
-                <Text style={styles.modalRowLabel}>Total</Text>
+                <Text style={styles.modalRowLabel}>Deposit Paid</Text>
                 <Text style={[styles.modalRowValue, { color: colors.gold }]}>
-                  from ${totalPrice}
+                  ${depositAmount}
                 </Text>
               </View>
             </View>
-
             <Text style={styles.modalNote}>
-              Freedza will confirm your appointment shortly. A deposit will be
-              required to secure your booking.
+              Your deposit has been received. Freedza will confirm your
+              appointment shortly.
             </Text>
-
             <TouchableOpacity
               style={styles.modalBtn}
               onPress={handleConfirmClose}
@@ -339,10 +388,7 @@ export default function BookingScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.cream,
-  },
+  container: { flex: 1, backgroundColor: colors.cream },
   header: {
     paddingHorizontal: spacing.md,
     paddingTop: spacing.lg,
@@ -350,11 +396,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0.5,
     borderBottomColor: colors.border,
   },
-  title: {
-    fontFamily: fonts.serif,
-    fontSize: 32,
-    color: colors.charcoal,
-  },
+  title: { fontFamily: fonts.serif, fontSize: 32, color: colors.charcoal },
   subtitle: {
     fontFamily: fonts.sans,
     fontSize: 11,
@@ -362,10 +404,7 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     marginTop: 2,
   },
-  section: {
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.lg,
-  },
+  section: { paddingHorizontal: spacing.md, paddingTop: spacing.lg },
   sectionLabel: {
     fontFamily: fonts.sans,
     fontSize: 9,
@@ -391,18 +430,14 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.charcoal,
   },
-  serviceChipTextActive: {
-    color: colors.white,
-  },
+  serviceChipTextActive: { color: colors.white },
   serviceChipPrice: {
     fontFamily: fonts.sans,
     fontSize: 11,
     color: colors.gold,
     marginTop: 2,
   },
-  serviceChipPriceActive: {
-    color: colors.gold,
-  },
+  serviceChipPriceActive: { color: colors.gold },
   dayCard: {
     width: 52,
     height: 64,
@@ -423,28 +458,16 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     opacity: 0.4,
   },
-  dayName: {
-    fontFamily: fonts.sans,
-    fontSize: 10,
-    color: colors.stone,
-  },
+  dayName: { fontFamily: fonts.sans, fontSize: 10, color: colors.stone },
   dayNum: {
     fontFamily: fonts.sansMedium,
     fontSize: 16,
     color: colors.charcoal,
     marginTop: 2,
   },
-  dayTextActive: {
-    color: colors.gold,
-  },
-  dayTextDisabled: {
-    color: colors.stone,
-  },
-  timeGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
+  dayTextActive: { color: colors.gold },
+  dayTextDisabled: { color: colors.stone },
+  timeGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   timeSlot: {
     paddingHorizontal: 14,
     paddingVertical: 8,
@@ -462,9 +485,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.charcoal,
   },
-  timeSlotTextActive: {
-    color: colors.gold,
-  },
+  timeSlotTextActive: { color: colors.gold },
   addonRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -476,10 +497,7 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     marginBottom: spacing.sm,
   },
-  addonRowActive: {
-    borderColor: colors.gold,
-    backgroundColor: colors.blush,
-  },
+  addonRowActive: { borderColor: colors.gold, backgroundColor: colors.blush },
   addonName: {
     fontFamily: fonts.sansMedium,
     fontSize: 13,
@@ -529,22 +547,25 @@ const styles = StyleSheet.create({
     color: colors.charcoal,
     marginTop: 2,
   },
+  depositLabel: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: colors.gold,
+    marginTop: 2,
+  },
   bookBtn: {
     backgroundColor: colors.gold,
     borderRadius: 30,
     paddingHorizontal: 24,
     paddingVertical: 12,
   },
-  bookBtnDisabled: {
-    backgroundColor: colors.border,
-  },
+  bookBtnDisabled: { backgroundColor: colors.border },
   bookBtnText: {
     fontFamily: fonts.sansMedium,
     fontSize: 12,
     color: colors.white,
     letterSpacing: 1,
   },
-  // Modal styles
   modalOverlay: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.5)",
@@ -558,10 +579,7 @@ const styles = StyleSheet.create({
     width: "100%",
     overflow: "hidden",
   },
-  modalAccent: {
-    height: 4,
-    backgroundColor: colors.gold,
-  },
+  modalAccent: { height: 4, backgroundColor: colors.gold },
   modalTitle: {
     fontFamily: fonts.serif,
     fontSize: 28,
@@ -585,11 +603,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     padding: spacing.md,
   },
-  modalRowLabel: {
-    fontFamily: fonts.sans,
-    fontSize: 12,
-    color: colors.stone,
-  },
+  modalRowLabel: { fontFamily: fonts.sans, fontSize: 12, color: colors.stone },
   modalRowValue: {
     fontFamily: fonts.sansMedium,
     fontSize: 12,
