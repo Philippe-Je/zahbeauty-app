@@ -1,3 +1,4 @@
+import { UserProvider, useUser } from "@/lib/UserContext";
 import { supabase } from "@/lib/supabase";
 import { CormorantGaramond_300Light } from "@expo-google-fonts/cormorant-garamond";
 import {
@@ -14,6 +15,56 @@ import "../global.css";
 
 SplashScreen.preventAutoHideAsync();
 
+function RootNavigator({ session }: { session: Session | null }) {
+  const router = useRouter();
+  const segments = useSegments();
+  const { role, roleLoading } = useUser();
+
+  useEffect(() => {
+    // Always wait for role to finish loading
+    if (roleLoading) return;
+
+    const inAuthGroup = segments[0] === "auth";
+    const inAdminGroup = segments[0] === "admin";
+
+    // Signed out — role will be null, send to login
+    if (!session) {
+      if (!inAuthGroup) {
+        router.replace("/auth/login" as any);
+      }
+      return;
+    }
+
+    // Signed in but role not resolved yet — wait
+    if (role === null) return;
+
+    // Admin → admin dashboard
+    if (role === "admin") {
+      if (!inAdminGroup) {
+        router.replace("/admin" as any);
+      }
+      return;
+    }
+
+    // Client → tabs
+    if (role === "client") {
+      if (inAuthGroup || inAdminGroup) {
+        router.replace("/(tabs)" as any);
+      }
+      return;
+    }
+  }, [session, role, roleLoading]);
+
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="(tabs)" />
+      <Stack.Screen name="auth/login" />
+      <Stack.Screen name="auth/signup" />
+      <Stack.Screen name="admin" />
+    </Stack>
+  );
+}
+
 export default function RootLayout() {
   const [loaded] = useFonts({
     DMSans_400Regular,
@@ -23,8 +74,6 @@ export default function RootLayout() {
 
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const router = useRouter();
-  const segments = useSegments();
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -42,33 +91,19 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if (!authReady || !loaded) return;
-
-    const inAuthGroup = segments[0] === "auth";
-
-    if (!session && !inAuthGroup) {
-      router.replace("/auth/login" as any);
-    } else if (session && inAuthGroup) {
-      router.replace("/(tabs)");
-    }
-  }, [session, authReady, loaded, segments]);
-
-  useEffect(() => {
     if (loaded && authReady) SplashScreen.hideAsync();
   }, [loaded, authReady]);
 
   if (!loaded || !authReady) return null;
 
   return (
-    <StripeProvider
-      publishableKey={process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY ?? ""}
-      merchantIdentifier="merchant.com.zahbeauty"
-    >
-      <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="auth/login" />
-        <Stack.Screen name="auth/signup" />
-      </Stack>
-    </StripeProvider>
+    <UserProvider session={session}>
+      <StripeProvider
+        publishableKey={process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY ?? ""}
+        merchantIdentifier="merchant.com.zahbeauty"
+      >
+        <RootNavigator session={session} />
+      </StripeProvider>
+    </UserProvider>
   );
 }

@@ -72,7 +72,7 @@ export const BUSINESS_INFO = {
   stylist: "Freedza Vilfranc",
   location: "Babylon, Long Island, NY",
   phone: "347-339-3046",
-  email: "freedzavilfranc3@gmail.com",
+  email: "zahbeauty3@gmail.com",
   hours: "Wed–Sat, 9am–10pm",
   instagram: "Zah_Beauty",
   tiktok: "",

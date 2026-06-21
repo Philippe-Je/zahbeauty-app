@@ -38,7 +38,7 @@ export default function ServicesScreen() {
         <Text style={styles.subtitle}>By Freedza Vilfranc</Text>
       </View>
 
-      {/* Filter Pills */}
+      {/* Filter Pills — horizontal scroll with enough padding so last pill isn't clipped */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -92,7 +92,6 @@ export default function ServicesScreen() {
           </View>
         ))}
 
-        {/* Add-ons note */}
         {activeCategory === "all" && (
           <View style={styles.addonNote}>
             <Text style={styles.addonNoteText}>
@@ -132,15 +131,19 @@ const styles = StyleSheet.create({
   filterRow: {
     borderBottomWidth: 0.5,
     borderBottomColor: colors.border,
+    flexGrow: 0,
   },
   filterContent: {
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
+    paddingRight: 32, // ensures last pill is never clipped
     gap: 8,
+    flexDirection: "row",
+    alignItems: "center",
   },
   pill: {
     paddingHorizontal: 14,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: 20,
     borderWidth: 0.5,
     borderColor: colors.gold,

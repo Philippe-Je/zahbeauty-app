@@ -85,7 +85,7 @@ export default function ProfileScreen() {
     if (!user) return;
     const { data } = await supabase
       .from("profiles")
-      .select("full_name, phone")
+      .select("full_name, phone, role")
       .eq("id", user.id)
       .single();
     if (data) setProfile(data);
@@ -126,14 +126,33 @@ export default function ProfileScreen() {
   }
 
   async function fetchReviews() {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("reviews")
       .select(
-        "rating, comment, improvement, created_at, service_name, profiles(full_name)",
+        "rating, comment, improvement, created_at, service_name, client_id",
       )
       .order("created_at", { ascending: false });
+
+    console.log("Reviews fetch:", data?.length, error?.message);
+
     if (data && data.length > 0) {
-      setReviews(data as any);
+      // Fetch profile names separately to avoid join RLS issues
+      const clientIds = [...new Set(data.map((r) => r.client_id))];
+      const { data: profileData } = await supabase
+        .from("profiles")
+        .select("id, full_name")
+        .in("id", clientIds);
+
+      const profileMap = Object.fromEntries(
+        (profileData ?? []).map((p) => [p.id, p.full_name]),
+      );
+
+      const enriched = data.map((r) => ({
+        ...r,
+        profiles: { full_name: profileMap[r.client_id] ?? "Client" },
+      }));
+
+      setReviews(enriched as any);
       const avg = data.reduce((sum, r) => sum + r.rating, 0) / data.length;
       setAvgRating(Math.round(avg * 10) / 10);
     }
