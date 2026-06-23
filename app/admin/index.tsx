@@ -407,6 +407,15 @@ export default function AdminDashboard() {
           >
             <FontAwesome name="calendar" size={20} color={colors.gold} />
           </Pressable>
+
+          {/* NEW: Schedule/Availability button */}
+          <Pressable
+            onPress={() => router.push("/admin/availability" as any)}
+            style={styles.headerIcon}
+          >
+            <FontAwesome name="clock-o" size={20} color={colors.gold} />
+          </Pressable>
+
           <Pressable
             onPress={() =>
               Alert.alert("Sign Out", "Sign out of the admin dashboard?", [

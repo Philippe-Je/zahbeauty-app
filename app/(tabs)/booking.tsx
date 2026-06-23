@@ -1,10 +1,18 @@
+// app/(tabs)/booking.tsx
+// UPDATED: Uses dynamic availability instead of hard-coded TIME_SLOTS
+
 import { SERVICES } from "@/constants/services";
 import { colors, fonts, spacing } from "@/constants/theme";
+import {
+  getAvailabilityForDate,
+  getAvailableTimeSlots
+} from "@/lib/availability";
 import { calculateDeposit, createPaymentIntent } from "@/lib/stripe";
 import { supabase } from "@/lib/supabase";
 import { useStripe } from "@stripe/stripe-react-native";
 import { useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   ScrollView,
@@ -16,17 +24,6 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const TIME_SLOTS = [
-  "9:00 AM",
-  "10:00 AM",
-  "11:00 AM",
-  "12:00 PM",
-  "2:00 PM",
-  "3:00 PM",
-  "5:00 PM",
-  "6:00 PM",
-  "7:00 PM",
-];
 
 function getCalendarDays() {
   const today = new Date();
@@ -48,6 +45,9 @@ export default function BookingScreen() {
   const [addons, setAddons] = useState<string[]>([]);
   const [showConfirm, setShowConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [timeSlotsLoading, setTimeSlotsLoading] = useState(false);
+  const [availableTimeSlots, setAvailableTimeSlots] = useState<string[]>([]);
+  const [dayUnavailable, setDayUnavailable] = useState(false);
 
   const addonServices = SERVICES.filter((s) => s.category === "addon");
   const calendarDays = getCalendarDays();
@@ -56,6 +56,35 @@ export default function BookingScreen() {
     setAddons((prev) =>
       prev.includes(id) ? prev.filter((a) => a !== id) : [...prev, id],
     );
+  };
+
+  // When user selects a date, fetch available time slots
+  const handleSelectDay = async (day: Date) => {
+    setSelectedDay(day);
+    setSelectedTime(null);
+    setTimeSlotsLoading(true);
+
+    try {
+      // Check if date is available
+      const availability = await getAvailabilityForDate(day);
+
+      if (!availability) {
+        // Day is closed
+        setDayUnavailable(true);
+        setAvailableTimeSlots([]);
+      } else {
+        // Get time slots for this day
+        setDayUnavailable(false);
+        const slots = await getAvailableTimeSlots(day, 30); // 30-min intervals
+        setAvailableTimeSlots(slots);
+      }
+    } catch (error) {
+      console.error("Error checking availability:", error);
+      Alert.alert("Error", "Failed to check availability");
+      setAvailableTimeSlots([]);
+    } finally {
+      setTimeSlotsLoading(false);
+    }
   };
 
   const addonTotal = addons.reduce((sum, id) => {
@@ -125,6 +154,7 @@ export default function BookingScreen() {
       }
 
       const formattedDate = selectedDay!.toISOString().split("T")[0];
+      // Convert selected time from HH:MM to readable format
       const { error: dbError } = await supabase.from("bookings").insert({
         client_id: user.id,
         service_id: selectedService.id,
@@ -156,6 +186,7 @@ export default function BookingScreen() {
     setSelectedDay(null);
     setSelectedTime(null);
     setAddons([]);
+    setAvailableTimeSlots([]);
   }
 
   return (
@@ -218,33 +249,21 @@ export default function BookingScreen() {
             {calendarDays.map((day, i) => {
               const isSelected =
                 selectedDay?.toDateString() === day.toDateString();
-              const isWeekend = day.getDay() === 0 || day.getDay() === 1;
+              // Check if day is available (don't disable UI yet, just check)
+              // We'll show it differently based on availability
               return (
                 <TouchableOpacity
                   key={i}
-                  style={[
-                    styles.dayCard,
-                    isSelected && styles.dayCardActive,
-                    isWeekend && styles.dayCardDisabled,
-                  ]}
-                  onPress={() => !isWeekend && setSelectedDay(day)}
-                  disabled={isWeekend}
+                  style={[styles.dayCard, isSelected && styles.dayCardActive]}
+                  onPress={() => handleSelectDay(day)}
                 >
                   <Text
-                    style={[
-                      styles.dayName,
-                      isSelected && styles.dayTextActive,
-                      isWeekend && styles.dayTextDisabled,
-                    ]}
+                    style={[styles.dayName, isSelected && styles.dayTextActive]}
                   >
                     {DAYS[day.getDay()]}
                   </Text>
                   <Text
-                    style={[
-                      styles.dayNum,
-                      isSelected && styles.dayTextActive,
-                      isWeekend && styles.dayTextDisabled,
-                    ]}
+                    style={[styles.dayNum, isSelected && styles.dayTextActive]}
                   >
                     {day.getDate()}
                   </Text>
@@ -254,31 +273,47 @@ export default function BookingScreen() {
           </ScrollView>
         </View>
 
-        {/* Time Slots */}
+        {/* Time Slots (Dynamic) */}
         {selectedDay && (
           <View style={styles.section}>
             <Text style={styles.sectionLabel}>SELECT TIME</Text>
-            <View style={styles.timeGrid}>
-              {TIME_SLOTS.map((time) => (
-                <TouchableOpacity
-                  key={time}
-                  style={[
-                    styles.timeSlot,
-                    selectedTime === time && styles.timeSlotActive,
-                  ]}
-                  onPress={() => setSelectedTime(time)}
-                >
-                  <Text
+            {timeSlotsLoading ? (
+              <View style={styles.loadingContainer}>
+                <ActivityIndicator color={colors.gold} />
+              </View>
+            ) : dayUnavailable ? (
+              <View style={styles.unavailableBox}>
+                <Text style={styles.unavailableText}>
+                  Not available on this date
+                </Text>
+              </View>
+            ) : availableTimeSlots.length === 0 ? (
+              <View style={styles.unavailableBox}>
+                <Text style={styles.unavailableText}>No available times</Text>
+              </View>
+            ) : (
+              <View style={styles.timeGrid}>
+                {availableTimeSlots.map((time) => (
+                  <TouchableOpacity
+                    key={time}
                     style={[
-                      styles.timeSlotText,
-                      selectedTime === time && styles.timeSlotTextActive,
+                      styles.timeSlot,
+                      selectedTime === time && styles.timeSlotActive,
                     ]}
+                    onPress={() => setSelectedTime(time)}
                   >
-                    {time}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+                    <Text
+                      style={[
+                        styles.timeSlotText,
+                        selectedTime === time && styles.timeSlotTextActive,
+                      ]}
+                    >
+                      {time}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
           </View>
         )}
 
@@ -405,7 +440,6 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     marginTop: 2,
   },
-  // Service section has no horizontal padding — ScrollView handles it
   serviceSection: {
     paddingTop: spacing.lg,
   },
@@ -465,11 +499,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.charcoal,
     borderColor: colors.charcoal,
   },
-  dayCardDisabled: {
-    backgroundColor: colors.cream,
-    borderColor: colors.border,
-    opacity: 0.4,
-  },
   dayName: { fontFamily: fonts.sans, fontSize: 10, color: colors.stone },
   dayNum: {
     fontFamily: fonts.sansMedium,
@@ -478,7 +507,22 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   dayTextActive: { color: colors.gold },
-  dayTextDisabled: { color: colors.stone },
+  loadingContainer: {
+    paddingVertical: 24,
+    alignItems: "center",
+  },
+  unavailableBox: {
+    paddingVertical: 16,
+    paddingHorizontal: 12,
+    backgroundColor: "#FFE8E8",
+    borderRadius: 8,
+    alignItems: "center",
+  },
+  unavailableText: {
+    fontSize: 12,
+    color: "#D32F2F",
+    fontFamily: fonts.sansMedium,
+  },
   timeGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   timeSlot: {
     paddingHorizontal: 14,

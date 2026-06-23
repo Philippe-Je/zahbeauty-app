@@ -1,3 +1,6 @@
+// app/admin/_layout.tsx
+// Updated with availability route
+
 import { colors } from "@/constants/theme";
 import { useUser } from "@/lib/UserContext";
 import { Stack, useRouter } from "expo-router";
@@ -41,6 +44,7 @@ export default function AdminLayout() {
     >
       <Stack.Screen name="index" />
       <Stack.Screen name="calendar" />
+      <Stack.Screen name="availability" />
     </Stack>
   );
 }
