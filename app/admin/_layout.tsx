@@ -1,5 +1,5 @@
 // app/admin/_layout.tsx
-// Updated with availability route
+// UPDATED: Added reviews route
 
 import { colors } from "@/constants/theme";
 import { useUser } from "@/lib/UserContext";
@@ -45,6 +45,7 @@ export default function AdminLayout() {
       <Stack.Screen name="index" />
       <Stack.Screen name="calendar" />
       <Stack.Screen name="availability" />
+      <Stack.Screen name="reviews" />
     </Stack>
   );
 }

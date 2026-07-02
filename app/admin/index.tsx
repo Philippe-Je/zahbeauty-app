@@ -43,7 +43,7 @@ type Client = {
   booking_count?: number;
 };
 
-type Tab = "bookings" | "clients" | "revenue";
+type Tab = "bookings" | "clients" | "revenue" | "reviews";
 
 const STATUS_COLORS: Record<string, string> = {
   pending: "#C9A96E",
@@ -408,7 +408,6 @@ export default function AdminDashboard() {
             <FontAwesome name="calendar" size={20} color={colors.gold} />
           </Pressable>
 
-          {/* NEW: Schedule/Availability button */}
           <Pressable
             onPress={() => router.push("/admin/availability" as any)}
             style={styles.headerIcon}
@@ -439,7 +438,7 @@ export default function AdminDashboard() {
 
       {/* Tab bar */}
       <View style={styles.tabBar}>
-        {(["bookings", "clients", "revenue"] as Tab[]).map((t) => (
+        {(["bookings", "clients", "revenue", "reviews"] as Tab[]).map((t) => (
           <Pressable
             key={t}
             style={[styles.tabItem, activeTab === t && styles.tabItemActive]}
@@ -448,13 +447,15 @@ export default function AdminDashboard() {
             <Text
               style={[styles.tabText, activeTab === t && styles.tabTextActive]}
             >
-              {t.charAt(0).toUpperCase() + t.slice(1)}
+              {t === "reviews"
+                ? "Reviews"
+                : t.charAt(0).toUpperCase() + t.slice(1)}
             </Text>
           </Pressable>
         ))}
       </View>
 
-      {loading ? (
+      {loading && activeTab !== "reviews" ? (
         <View style={styles.centered}>
           <ActivityIndicator color={colors.gold} />
         </View>
@@ -524,8 +525,20 @@ export default function AdminDashboard() {
             }
           />
         )
-      ) : (
+      ) : activeTab === "revenue" ? (
         renderRevenue()
+      ) : (
+        // Reviews tab - navigate to dedicated screen
+        <View style={styles.centered}>
+          <TouchableOpacity
+            style={styles.reviewsBtn}
+            onPress={() => router.push("/admin/reviews" as any)}
+          >
+            <FontAwesome name="star" size={20} color={colors.gold} />
+            <Text style={styles.reviewsBtnText}>Manage Reviews</Text>
+            <FontAwesome name="arrow-right" size={14} color={colors.gold} />
+          </TouchableOpacity>
+        </View>
       )}
 
       {/* Client detail modal */}
@@ -680,8 +693,6 @@ export default function AdminDashboard() {
     </View>
   );
 }
-
-const colors_stone = "#9CA3AF";
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#1C1C1C" },
@@ -887,6 +898,23 @@ const styles = StyleSheet.create({
   revenueRowAmount: {
     fontSize: 14,
     color: colors.gold,
+    fontFamily: "DMSans_500Medium",
+  },
+  reviewsBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: "#242424",
+    borderRadius: 12,
+    paddingHorizontal: 24,
+    paddingVertical: 16,
+    borderWidth: 0.5,
+    borderColor: "#333",
+  },
+  reviewsBtnText: {
+    flex: 1,
+    fontSize: 14,
+    color: "#FAF7F2",
     fontFamily: "DMSans_500Medium",
   },
   centered: {

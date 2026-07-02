@@ -1,12 +1,13 @@
 // app/(tabs)/booking.tsx
-// UPDATED: Uses dynamic availability instead of hard-coded TIME_SLOTS
+// UPDATED: Schedules push notifications after successful payment
 
 import { SERVICES } from "@/constants/services";
 import { colors, fonts, spacing } from "@/constants/theme";
 import {
   getAvailabilityForDate,
-  getAvailableTimeSlots
+  getAvailableTimeSlots,
 } from "@/lib/availability";
+import { scheduleLocalNotification } from "@/lib/notifications";
 import { calculateDeposit, createPaymentIntent } from "@/lib/stripe";
 import { supabase } from "@/lib/supabase";
 import { useStripe } from "@stripe/stripe-react-native";
@@ -154,23 +155,53 @@ export default function BookingScreen() {
       }
 
       const formattedDate = selectedDay!.toISOString().split("T")[0];
-      // Convert selected time from HH:MM to readable format
-      const { error: dbError } = await supabase.from("bookings").insert({
-        client_id: user.id,
-        service_id: selectedService.id,
-        service_name: selectedService.name,
-        appointment_date: formattedDate,
-        appointment_time: selectedTime,
-        addons: addons,
-        total_price: totalPrice,
-        status: "pending",
-        deposit_paid: true,
-      });
 
-      if (dbError) {
-        console.error(dbError.message);
+      // Insert booking
+      const { data: bookingData, error: dbError } = await supabase
+        .from("bookings")
+        .insert({
+          client_id: user.id,
+          service_id: selectedService.id,
+          service_name: selectedService.name,
+          appointment_date: formattedDate,
+          appointment_time: selectedTime,
+          addons: addons,
+          total_price: totalPrice,
+          status: "pending",
+          deposit_paid: true,
+        })
+        .select()
+        .single();
+
+      if (dbError || !bookingData) {
+        console.error("Booking insert error:", dbError?.message);
         setLoading(false);
         return;
+      }
+
+      // Schedule push notifications for this booking
+      try {
+        await scheduleLocalNotification(
+          formattedDate,
+          selectedTime!,
+          "24h_before",
+          bookingData.id,
+        );
+        await scheduleLocalNotification(
+          formattedDate,
+          selectedTime!,
+          "1h_before",
+          bookingData.id,
+        );
+        await scheduleLocalNotification(
+          formattedDate,
+          selectedTime!,
+          "24h_after",
+          bookingData.id,
+        );
+      } catch (notificationError) {
+        console.error("Error scheduling notifications:", notificationError);
+        // Don't fail the booking if notifications fail
       }
 
       setShowConfirm(true);
@@ -249,8 +280,6 @@ export default function BookingScreen() {
             {calendarDays.map((day, i) => {
               const isSelected =
                 selectedDay?.toDateString() === day.toDateString();
-              // Check if day is available (don't disable UI yet, just check)
-              // We'll show it differently based on availability
               return (
                 <TouchableOpacity
                   key={i}
@@ -408,7 +437,8 @@ export default function BookingScreen() {
             </View>
             <Text style={styles.modalNote}>
               Your deposit has been received. Freedza will confirm your
-              appointment shortly.
+              appointment shortly. You'll receive reminders before your
+              appointment.
             </Text>
             <TouchableOpacity
               style={styles.modalBtn}

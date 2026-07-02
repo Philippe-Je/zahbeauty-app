@@ -1,4 +1,12 @@
+// app/_layout.tsx
+// UPDATED: Initialize push notification handler and register tokens
+
 import { UserProvider, useUser } from "@/lib/UserContext";
+import {
+  configureNotificationHandler,
+  registerPushToken,
+  setNotificationListener,
+} from "@/lib/notifications";
 import { supabase } from "@/lib/supabase";
 import { CormorantGaramond_300Light } from "@expo-google-fonts/cormorant-garamond";
 import {
@@ -8,6 +16,7 @@ import {
 } from "@expo-google-fonts/dm-sans";
 import { StripeProvider } from "@stripe/stripe-react-native";
 import { Session } from "@supabase/supabase-js";
+import * as Notifications from "expo-notifications";
 import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect, useState } from "react";
@@ -75,16 +84,59 @@ export default function RootLayout() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
+  // Initialize push notifications
+  useEffect(() => {
+    configureNotificationHandler();
+    setNotificationListener();
+
+    // Set up notification response listener (when user taps notification)
+    const subscription = Notifications.addNotificationResponseReceivedListener(
+      (response) => {
+        try {
+          const data = (response?.notification?.request?.content as any)
+            ?.data as Record<string, any> | undefined;
+          const type = data?.type;
+          const bookingId = data?.bookingId;
+
+          console.log("Notification tapped:", type, bookingId);
+
+          // You can add navigation here if needed
+          // For now, just logging the interaction
+        } catch (error) {
+          console.error("Error handling notification response:", error);
+        }
+      },
+    );
+
+    return () => {
+      subscription.remove();
+    };
+  }, []);
+
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
       setAuthReady(true);
+
+      // Register push token on login
+      if (session?.user?.id) {
+        registerPushToken(session.user.id).catch((err) =>
+          console.error("Failed to register push token:", err),
+        );
+      }
     });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       setSession(session);
+
+      // Register push token when user signs in
+      if (session?.user?.id) {
+        registerPushToken(session.user.id).catch((err) =>
+          console.error("Failed to register push token:", err),
+        );
+      }
     });
 
     return () => subscription.unsubscribe();

@@ -1,7 +1,10 @@
 import { BUSINESS_INFO, FEATURED_SERVICES } from "@/constants/services";
 import { colors, fonts, spacing } from "@/constants/theme";
+import { formatTime12h, getAvailabilityForDate } from "@/lib/availability";
 import { useRouter } from "expo-router";
+import { useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Image,
   ScrollView,
   StyleSheet,
@@ -11,8 +14,63 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+type DaySchedule = {
+  date: Date;
+  dayName: string;
+  dayNum: number;
+  hours: string | null; // "9:00 AM – 10:00 PM" or null if closed
+};
+
 export default function HomeScreen() {
   const router = useRouter();
+  const [schedule, setSchedule] = useState<DaySchedule[]>([]);
+  const [hoursLoading, setHoursLoading] = useState(true);
+
+  useEffect(() => {
+    loadSchedule();
+  }, []);
+
+  async function loadSchedule() {
+    setHoursLoading(true);
+    const days: DaySchedule[] = [];
+    const today = new Date();
+
+    // Get today + next 3 days
+    for (let i = 0; i < 4; i++) {
+      const date = new Date(today);
+      date.setDate(today.getDate() + i);
+
+      const dayNames = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+      ];
+      const dayName = i === 0 ? "Today" : dayNames[date.getDay()];
+      const dayNum = date.getDate();
+
+      // Get availability for this date
+      const availability = await getAvailabilityForDate(date);
+      const hours = availability
+        ? `${formatTime12h(availability.start)} – ${formatTime12h(availability.end)}`
+        : null;
+
+      days.push({
+        date,
+        dayName,
+        dayNum,
+        hours,
+      });
+    }
+
+    setSchedule(days);
+    setHoursLoading(false);
+  }
+
+  const isOpen = schedule.some((d) => d.hours !== null);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -59,11 +117,40 @@ export default function HomeScreen() {
           </ScrollView>
         </View>
 
-        {/* Info */}
+        {/* Dynamic Hours */}
         <View style={styles.infoCard}>
-          <Text style={styles.infoLabel}>HOURS</Text>
-          <Text style={styles.infoValue}>{BUSINESS_INFO.hours}</Text>
-          <Text style={[styles.infoLabel, { marginTop: spacing.sm }]}>
+          <View style={styles.hoursHeader}>
+            <Text style={styles.infoLabel}>HOURS</Text>
+            {hoursLoading ? (
+              <ActivityIndicator color={colors.gold} size="small" />
+            ) : (
+              <View style={[styles.statusDot, isOpen && styles.statusDotOpen]}>
+                <Text style={styles.statusDotText}>{isOpen ? "🟢" : "🔴"}</Text>
+              </View>
+            )}
+          </View>
+
+          {hoursLoading ? (
+            <ActivityIndicator
+              color={colors.gold}
+              style={{ marginTop: spacing.md }}
+            />
+          ) : isOpen ? (
+            schedule.map((day, i) => (
+              <View key={i}>
+                {day.hours ? (
+                  <View style={styles.daySchedule}>
+                    <Text style={styles.dayScheduleName}>{day.dayName}</Text>
+                    <Text style={styles.dayScheduleHours}>{day.hours}</Text>
+                  </View>
+                ) : null}
+              </View>
+            ))
+          ) : (
+            <Text style={styles.closedText}>Currently Closed</Text>
+          )}
+
+          <Text style={[styles.infoLabel, { marginTop: spacing.md }]}>
             LOCATION
           </Text>
           <Text style={styles.infoValue}>{BUSINESS_INFO.location}</Text>
@@ -157,16 +244,58 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: spacing.md,
   },
+  hoursHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: spacing.sm,
+  },
+  statusDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: "#ef4444",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  statusDotOpen: {
+    backgroundColor: "#10b981",
+  },
+  statusDotText: {
+    fontSize: 8,
+  },
+  daySchedule: {
+    marginBottom: spacing.sm,
+    paddingBottom: spacing.sm,
+  },
+  dayScheduleName: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 12,
+    color: colors.charcoal,
+    marginBottom: 2,
+  },
+  dayScheduleHours: {
+    fontFamily: fonts.sans,
+    fontSize: 12,
+    color: colors.gold,
+  },
+  closedText: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 13,
+    color: colors.charcoal,
+    marginVertical: spacing.md,
+  },
   infoLabel: {
     fontFamily: fonts.sans,
     fontSize: 9,
     color: colors.stone,
     letterSpacing: 2,
+    marginBottom: 2,
   },
   infoValue: {
     fontFamily: fonts.sansMedium,
     fontSize: 13,
     color: colors.charcoal,
-    marginTop: 2,
+    marginBottom: spacing.sm,
   },
 });
