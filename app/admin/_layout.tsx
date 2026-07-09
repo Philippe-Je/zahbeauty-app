@@ -1,5 +1,6 @@
 // app/admin/_layout.tsx
-// UPDATED: Added reviews route
+// UPDATED: Added the `services` route so the new admin services screen is part
+// of the role-gated /admin stack.
 
 import { colors } from "@/constants/theme";
 import { useUser } from "@/lib/UserContext";
@@ -46,6 +47,8 @@ export default function AdminLayout() {
       <Stack.Screen name="calendar" />
       <Stack.Screen name="availability" />
       <Stack.Screen name="reviews" />
+      {/* New: services management screen */}
+      <Stack.Screen name="services" />
     </Stack>
   );
 }

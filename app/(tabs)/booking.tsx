@@ -1,17 +1,24 @@
 // app/(tabs)/booking.tsx
-// UPDATED: Schedules push notifications after successful payment
+// UPDATED: services + add-ons now come from the Supabase `services` table
+// instead of the hardcoded SERVICES constant. Everything else — the calendar,
+// dynamic time slots, Stripe deposit flow, and notification scheduling — is
+// unchanged. Deposit math still runs through calculateDeposit() (global 30%,
+// rounded to the nearest dollar).
 
-import { SERVICES } from "@/constants/services";
 import { colors, fonts, spacing } from "@/constants/theme";
 import {
   getAvailabilityForDate,
   getAvailableTimeSlots,
 } from "@/lib/availability";
 import { scheduleLocalNotification } from "@/lib/notifications";
+// getActiveServices() gives us the same shape the old constant did (each item
+// has id/name/price/priceLabel/category/duration), so the render + booking
+// logic barely changes — we just load it asynchronously.
+import { getActiveServices, type Service } from "@/lib/services";
 import { calculateDeposit, createPaymentIntent } from "@/lib/stripe";
 import { supabase } from "@/lib/supabase";
 import { useStripe } from "@stripe/stripe-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -39,8 +46,13 @@ function getCalendarDays() {
 
 export default function BookingScreen() {
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
-  const bookableServices = SERVICES.filter((s) => s.category !== "addon");
-  const [selectedService, setSelectedService] = useState(bookableServices[0]);
+
+  // Services now load from the database. Until they arrive, we have no service
+  // list, so `selectedService` is nullable and the UI shows a loading state.
+  const [allServices, setAllServices] = useState<Service[]>([]);
+  const [servicesLoading, setServicesLoading] = useState(true);
+  const [selectedService, setSelectedService] = useState<Service | null>(null);
+
   const [selectedDay, setSelectedDay] = useState<Date | null>(null);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
   const [addons, setAddons] = useState<string[]>([]);
@@ -50,8 +62,30 @@ export default function BookingScreen() {
   const [availableTimeSlots, setAvailableTimeSlots] = useState<string[]>([]);
   const [dayUnavailable, setDayUnavailable] = useState(false);
 
-  const addonServices = SERVICES.filter((s) => s.category === "addon");
+  // Derive bookable services and add-ons from the loaded list. These recompute
+  // whenever allServices changes. Same category logic as before: anything that
+  // isn't an "addon" is a bookable service.
+  const bookableServices = allServices.filter((s) => s.category !== "addon");
+  const addonServices = allServices.filter((s) => s.category === "addon");
   const calendarDays = getCalendarDays();
+
+  // Load services once when the screen mounts. Default the selected service to
+  // the first bookable one so the picker starts with something chosen.
+  useEffect(() => {
+    (async () => {
+      try {
+        const data = await getActiveServices();
+        setAllServices(data);
+        const firstBookable = data.find((s) => s.category !== "addon") ?? null;
+        setSelectedService(firstBookable);
+      } catch (e) {
+        console.error("Error loading services:", e);
+        Alert.alert("Error", "Couldn't load services. Please try again.");
+      } finally {
+        setServicesLoading(false);
+      }
+    })();
+  }, []);
 
   const toggleAddon = (id: string) => {
     setAddons((prev) =>
@@ -93,9 +127,14 @@ export default function BookingScreen() {
     return sum + (addon?.price ?? 0);
   }, 0);
 
-  const totalPrice = selectedService.price + addonTotal;
+  // Guard the price math against the brief window before a service is selected.
+  // selectedService is null only while services are still loading; once loaded
+  // it's always set, but TypeScript (and safety) wants the fallback.
+  const basePrice = selectedService?.price ?? 0;
+  const totalPrice = basePrice + addonTotal;
+  // Deposit is unchanged: global 30%, rounded to the nearest whole dollar.
   const depositAmount = calculateDeposit(totalPrice);
-  const canBook = selectedDay && selectedTime;
+  const canBook = !!selectedService && !!selectedDay && !!selectedTime;
 
   const formatDate = (date: Date) => {
     return date.toLocaleDateString("en-US", {
@@ -106,6 +145,9 @@ export default function BookingScreen() {
   };
 
   async function handleBooking() {
+    // Extra guard: never proceed without a selected service.
+    if (!selectedService) return;
+
     setLoading(true);
     try {
       const {
@@ -156,7 +198,9 @@ export default function BookingScreen() {
 
       const formattedDate = selectedDay!.toISOString().split("T")[0];
 
-      // Insert booking
+      // Insert booking. We still snapshot service_name and total_price onto the
+      // booking row — so if Freedza later reprices or deletes this service, this
+      // booking keeps the exact name and amount it was made with.
       const { data: bookingData, error: dbError } = await supabase
         .from("bookings")
         .insert({
@@ -169,6 +213,9 @@ export default function BookingScreen() {
           total_price: totalPrice,
           status: "pending",
           deposit_paid: true,
+          // Persist the exact deposit charged (same value passed to Stripe).
+          // Revenue reporting reads this instead of recomputing from total_price.
+          deposit_amount: depositAmount,
         })
         .select()
         .single();
@@ -218,6 +265,30 @@ export default function BookingScreen() {
     setSelectedTime(null);
     setAddons([]);
     setAvailableTimeSlots([]);
+  }
+
+  // While services load (or if none exist yet), show a spinner instead of a
+  // half-built form. selectedService is guaranteed non-null past this point in
+  // the normal flow.
+  if (servicesLoading) {
+    return (
+      <SafeAreaView style={[styles.container, styles.fullCenter]}>
+        <ActivityIndicator color={colors.gold} />
+      </SafeAreaView>
+    );
+  }
+
+  // Edge case: services loaded but there are no bookable services at all
+  // (e.g. Freedza paused everything). Don't crash — tell the client.
+  if (!selectedService) {
+    return (
+      <SafeAreaView style={[styles.container, styles.fullCenter]}>
+        <Text style={styles.emptyServicesText}>
+          No services are available for booking right now.{"\n"}Please check
+          back soon.
+        </Text>
+      </SafeAreaView>
+    );
   }
 
   return (
@@ -346,26 +417,28 @@ export default function BookingScreen() {
           </View>
         )}
 
-        {/* Add-ons */}
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>ADD-ONS (OPTIONAL)</Text>
-          {addonServices.map((addon) => (
-            <TouchableOpacity
-              key={addon.id}
-              style={[
-                styles.addonRow,
-                addons.includes(addon.id) && styles.addonRowActive,
-              ]}
-              onPress={() => toggleAddon(addon.id)}
-            >
-              <View>
-                <Text style={styles.addonName}>{addon.name}</Text>
-                <Text style={styles.addonDuration}>{addon.duration}</Text>
-              </View>
-              <Text style={styles.addonPrice}>{addon.priceLabel}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+        {/* Add-ons — only render the section if Freedza offers any. */}
+        {addonServices.length > 0 && (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>ADD-ONS (OPTIONAL)</Text>
+            {addonServices.map((addon) => (
+              <TouchableOpacity
+                key={addon.id}
+                style={[
+                  styles.addonRow,
+                  addons.includes(addon.id) && styles.addonRowActive,
+                ]}
+                onPress={() => toggleAddon(addon.id)}
+              >
+                <View>
+                  <Text style={styles.addonName}>{addon.name}</Text>
+                  <Text style={styles.addonDuration}>{addon.duration}</Text>
+                </View>
+                <Text style={styles.addonPrice}>{addon.priceLabel}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
 
         {/* Policy Note */}
         <View style={styles.policyBox}>
@@ -455,6 +528,16 @@ export default function BookingScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.cream },
+  // Centering helper for the loading / empty full-screen states.
+  fullCenter: { justifyContent: "center", alignItems: "center" },
+  emptyServicesText: {
+    fontFamily: fonts.sans,
+    fontSize: 14,
+    color: colors.stone,
+    textAlign: "center",
+    lineHeight: 22,
+    paddingHorizontal: spacing.lg,
+  },
   header: {
     paddingHorizontal: spacing.md,
     paddingTop: spacing.lg,

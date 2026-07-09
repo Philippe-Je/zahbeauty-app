@@ -1,8 +1,19 @@
-import { BUSINESS_INFO, FEATURED_SERVICES } from "@/constants/services";
+// app/(tabs)/index.tsx
+// UPDATED: "Featured Services" now come from the Supabase `services` table
+// (via getActiveServices, add-ons filtered out) instead of the hardcoded
+// FEATURED_SERVICES constant. BUSINESS_INFO still comes from constants. The
+// dynamic hours logic is unchanged.
+
+import { BUSINESS_INFO } from "@/constants/services";
 import { colors, fonts, spacing } from "@/constants/theme";
 import { formatTime12h, getAvailabilityForDate } from "@/lib/availability";
+// Live services. We fetch all active ones and drop add-ons for the featured row.
+import { getActiveServices, type Service } from "@/lib/services";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+// useFocusEffect re-fetches featured services when the tab regains focus, so
+// Freedza's admin edits show up here too without an app restart.
+import { useFocusEffect } from "expo-router";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -26,9 +37,34 @@ export default function HomeScreen() {
   const [schedule, setSchedule] = useState<DaySchedule[]>([]);
   const [hoursLoading, setHoursLoading] = useState(true);
 
+  // Featured services (bookable only — no add-ons on the home carousel).
+  const [featured, setFeatured] = useState<Service[]>([]);
+  const [featuredLoading, setFeaturedLoading] = useState(true);
+
+  // Hours load once on mount (they don't change often within a session).
   useEffect(() => {
     loadSchedule();
   }, []);
+
+  // Featured services reload every time the tab is focused.
+  const loadFeatured = useCallback(async () => {
+    try {
+      const all = await getActiveServices();
+      // Same category rule as everywhere else: featured = bookable, not add-ons.
+      setFeatured(all.filter((s) => s.category !== "addon"));
+    } catch (e) {
+      console.error("Error loading featured services:", e);
+      // Non-fatal: the home screen still works without the featured row.
+    } finally {
+      setFeaturedLoading(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadFeatured();
+    }, [loadFeatured]),
+  );
 
   async function loadSchedule() {
     setHoursLoading(true);
@@ -95,27 +131,35 @@ export default function HomeScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Featured Services */}
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>FEATURED SERVICES</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            {FEATURED_SERVICES.map((service) => (
-              <TouchableOpacity
-                key={service.id}
-                style={styles.serviceCard}
-                onPress={() => router.push("/services" as any)}
-              >
-                <Text style={styles.serviceCardName}>{service.name}</Text>
-                <Text style={styles.serviceCardPrice}>
-                  {service.priceLabel}
-                </Text>
-                <Text style={styles.serviceCardDuration}>
-                  {service.duration}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        </View>
+        {/* Featured Services — only render the section if there are any to show.
+            While loading, show a small spinner in place of the carousel. */}
+        {featuredLoading ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>FEATURED SERVICES</Text>
+            <ActivityIndicator color={colors.gold} style={{ marginTop: 8 }} />
+          </View>
+        ) : featured.length > 0 ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>FEATURED SERVICES</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              {featured.map((service) => (
+                <TouchableOpacity
+                  key={service.id}
+                  style={styles.serviceCard}
+                  onPress={() => router.push("/services" as any)}
+                >
+                  <Text style={styles.serviceCardName}>{service.name}</Text>
+                  <Text style={styles.serviceCardPrice}>
+                    {service.priceLabel}
+                  </Text>
+                  <Text style={styles.serviceCardDuration}>
+                    {service.duration}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
 
         {/* Dynamic Hours */}
         <View style={styles.infoCard}>

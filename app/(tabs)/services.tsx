@@ -1,8 +1,21 @@
-import { SERVICES } from "@/constants/services";
+// app/(tabs)/services.tsx
+// UPDATED: services now come from the Supabase `services` table (live-editable
+// by Freedza in the admin panel) instead of the hardcoded SERVICES constant.
+// Visual design is unchanged — only the data source and loading/empty states
+// were added.
+
 import { colors, fonts, spacing } from "@/constants/theme";
+// getActiveServices() returns only is_active rows, already sorted, each with a
+// derived priceLabel — so the render code below reads exactly like before.
+import { getActiveServices, type Service } from "@/lib/services";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+// useFocusEffect re-fetches whenever the tab regains focus, so if Freedza edits
+// a price in the admin panel, clients see it next time they open this tab —
+// no app restart needed.
+import { useFocusEffect } from "expo-router";
+import { useCallback, useState } from "react";
 import {
+  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,6 +30,34 @@ export default function ServicesScreen() {
   const [activeCategory, setActiveCategory] = useState<Category>("all");
   const router = useRouter();
 
+  // Live services pulled from Supabase, plus loading/error flags for the
+  // states that a network fetch introduces (vs. an in-memory constant).
+  const [services, setServices] = useState<Service[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+
+  // Fetch active services. Wrapped in useCallback so useFocusEffect can depend
+  // on a stable reference.
+  const loadServices = useCallback(async () => {
+    try {
+      setError(false);
+      const data = await getActiveServices();
+      setServices(data);
+    } catch (e) {
+      console.error("Error loading services:", e);
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // Re-run the fetch every time this screen comes into focus.
+  useFocusEffect(
+    useCallback(() => {
+      loadServices();
+    }, [loadServices]),
+  );
+
   const categories: { key: Category; label: string }[] = [
     { key: "all", label: "All" },
     { key: "braids", label: "Braids" },
@@ -27,8 +68,8 @@ export default function ServicesScreen() {
 
   const filtered =
     activeCategory === "all"
-      ? SERVICES
-      : SERVICES.filter((s) => s.category === activeCategory);
+      ? services
+      : services.filter((s) => s.category === activeCategory);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -66,40 +107,62 @@ export default function ServicesScreen() {
         ))}
       </ScrollView>
 
-      {/* Services List */}
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.list}
-      >
-        {filtered.map((service) => (
-          <View key={service.id} style={styles.serviceItem}>
-            <View style={styles.serviceLeft}>
-              <Text style={styles.serviceName}>{service.name}</Text>
-              <Text style={styles.serviceDescription}>
-                {service.description}
-              </Text>
-              <Text style={styles.serviceDuration}>{service.duration}</Text>
+      {/* Body: loading -> error -> empty -> list */}
+      {loading ? (
+        // First load: show a spinner while we hit Supabase.
+        <View style={styles.stateBox}>
+          <ActivityIndicator color={colors.gold} />
+        </View>
+      ) : error ? (
+        // Network/DB failed: let the client retry rather than showing nothing.
+        <View style={styles.stateBox}>
+          <Text style={styles.stateText}>Couldn&apos;t load services.</Text>
+          <TouchableOpacity onPress={loadServices} style={styles.retryBtn}>
+            <Text style={styles.retryText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : filtered.length === 0 ? (
+        // No services in this category (e.g. Freedza hasn't added any locs yet).
+        <View style={styles.stateBox}>
+          <Text style={styles.stateText}>
+            No services in this category yet.
+          </Text>
+        </View>
+      ) : (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.list}
+        >
+          {filtered.map((service) => (
+            <View key={service.id} style={styles.serviceItem}>
+              <View style={styles.serviceLeft}>
+                <Text style={styles.serviceName}>{service.name}</Text>
+                <Text style={styles.serviceDescription}>
+                  {service.description}
+                </Text>
+                <Text style={styles.serviceDuration}>{service.duration}</Text>
+              </View>
+              <View style={styles.serviceRight}>
+                <Text style={styles.servicePrice}>{service.priceLabel}</Text>
+                <TouchableOpacity
+                  style={styles.bookBtn}
+                  onPress={() => router.push("/booking" as any)}
+                >
+                  <Text style={styles.bookBtnText}>Book</Text>
+                </TouchableOpacity>
+              </View>
             </View>
-            <View style={styles.serviceRight}>
-              <Text style={styles.servicePrice}>{service.priceLabel}</Text>
-              <TouchableOpacity
-                style={styles.bookBtn}
-                onPress={() => router.push("/booking" as any)}
-              >
-                <Text style={styles.bookBtnText}>Book</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ))}
+          ))}
 
-        {activeCategory === "all" && (
-          <View style={styles.addonNote}>
-            <Text style={styles.addonNoteText}>
-              Add-ons can be combined with any service at booking.
-            </Text>
-          </View>
-        )}
-      </ScrollView>
+          {activeCategory === "all" && (
+            <View style={styles.addonNote}>
+              <Text style={styles.addonNoteText}>
+                Add-ons can be combined with any service at booking.
+              </Text>
+            </View>
+          )}
+        </ScrollView>
+      )}
     </SafeAreaView>
   );
 }
@@ -229,5 +292,31 @@ const styles = StyleSheet.create({
     color: colors.stone,
     textAlign: "center",
     lineHeight: 16,
+  },
+  // New states introduced by fetching over the network.
+  stateBox: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    padding: spacing.lg,
+    gap: 12,
+  },
+  stateText: {
+    fontFamily: fonts.sans,
+    fontSize: 13,
+    color: colors.stone,
+    textAlign: "center",
+  },
+  retryBtn: {
+    backgroundColor: colors.charcoal,
+    borderRadius: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+  },
+  retryText: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 12,
+    color: colors.gold,
+    letterSpacing: 1,
   },
 });

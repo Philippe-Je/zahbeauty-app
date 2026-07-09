@@ -69,9 +69,17 @@ export default function AdminDashboard() {
   const totalRevenue = bookings
     .filter((b) => b.status !== "cancelled")
     .reduce((sum, b) => sum + b.total_price, 0);
+  // Deposit revenue = sum of the 30% deposit on each paid booking.
+  // We compute it from total_price rather than reading a stored deposit_amount,
+  // because bookings don't currently persist the deposit figure. If a booking
+  // ever does store deposit_amount, prefer that exact value; otherwise fall
+  // back to the same 30%-rounded math used at checkout (calculateDeposit).
   const depositRevenue = bookings
     .filter((b) => b.deposit_paid)
-    .reduce((sum, b) => sum + (b.deposit_amount ?? 50), 0);
+    .reduce(
+      (sum, b) => sum + (b.deposit_amount ?? Math.round(b.total_price * 0.3)),
+      0,
+    );
   const pendingCount = bookings.filter((b) => b.status === "pending").length;
   const confirmedCount = bookings.filter(
     (b) => b.status === "confirmed",
@@ -414,6 +422,14 @@ export default function AdminDashboard() {
           >
             <FontAwesome name="clock-o" size={20} color={colors.gold} />
           </Pressable>
+          {/* New: Services management. "scissors" fits a hair studio and is a
+              valid FontAwesome name. */}
+          <Pressable
+            onPress={() => router.push("/admin/services" as any)}
+            style={styles.headerIcon}
+          >
+            <FontAwesome name="scissors" size={20} color={colors.gold} />
+          </Pressable>
 
           <Pressable
             onPress={() =>
@@ -528,8 +544,11 @@ export default function AdminDashboard() {
       ) : activeTab === "revenue" ? (
         renderRevenue()
       ) : (
-        // Reviews tab - navigate to dedicated screen
-        <View style={styles.centered}>
+        // Reviews tab - navigate to dedicated screen.
+        // Uses reviewsTabContainer (top-aligned) instead of styles.centered
+        // so the button sits near the top like the other tabs' content,
+        // not floating in the vertical middle of the screen.
+        <View style={styles.reviewsTabContainer}>
           <TouchableOpacity
             style={styles.reviewsBtn}
             onPress={() => router.push("/admin/reviews" as any)}
@@ -922,6 +941,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     gap: 12,
+  },
+  reviewsTabContainer: {
+    flex: 1,
+    paddingHorizontal: 24,
+    paddingTop: 24, // aligns the button with the top like other tabs
   },
   emptyText: { color: colors.stone, fontSize: 14 },
   modalOverlay: {
