@@ -1,5 +1,13 @@
+// app/auth/login.tsx
+// Inline email validation on login + in the reset modal. Password uses the
+// PasswordInput component (show/hide eye). We do NOT strength-check the login
+// password — existing accounts may predate the strength rule; login only needs
+// the email well-formed and both fields present.
+
+import PasswordInput from "@/components/PasswordInput";
 import { colors, fonts, spacing } from "@/constants/theme";
 import { supabase } from "@/lib/supabase";
+import { validateEmail } from "@/lib/validation";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import {
@@ -26,10 +34,25 @@ export default function LoginScreen() {
   const [resetLoading, setResetLoading] = useState(false);
   const [resetSent, setResetSent] = useState(false);
 
+  // Inline errors for the login form and the reset-email field.
+  const [emailError, setEmailError] = useState<string | undefined>();
+  const [passwordError, setPasswordError] = useState<string | undefined>();
+  const [resetEmailError, setResetEmailError] = useState<string | undefined>();
+
   async function handleLogin() {
+    // Validate email format; require a password (but don't strength-check it).
+    const emailResult = validateEmail(email);
+    const nextEmailError = emailResult.valid ? undefined : emailResult.error;
+    const nextPasswordError = password ? undefined : "Password is required.";
+
+    setEmailError(nextEmailError);
+    setPasswordError(nextPasswordError);
+
+    if (nextEmailError || nextPasswordError) return;
+
     setLoading(true);
     const { error } = await supabase.auth.signInWithPassword({
-      email,
+      email: email.trim(),
       password,
     });
     if (error) Alert.alert("Error", error.message);
@@ -38,13 +61,14 @@ export default function LoginScreen() {
   }
 
   async function handleForgotPassword() {
-    if (!resetEmail.trim()) {
-      Alert.alert(
-        "Enter your email",
-        "Please enter the email address on your account.",
-      );
+    // Validate the reset email before sending.
+    const result = validateEmail(resetEmail);
+    if (!result.valid) {
+      setResetEmailError(result.error);
       return;
     }
+    setResetEmailError(undefined);
+
     setResetLoading(true);
     const { error } = await supabase.auth.resetPasswordForEmail(
       resetEmail.trim(),
@@ -78,23 +102,39 @@ export default function LoginScreen() {
         <Text style={styles.subtitle}>Sign in to manage your appointments</Text>
 
         <View style={styles.form}>
-          <TextInput
-            style={styles.input}
-            placeholder="Email"
-            placeholderTextColor={colors.stone}
-            value={email}
-            onChangeText={setEmail}
-            autoCapitalize="none"
-            keyboardType="email-address"
-          />
-          <TextInput
-            style={styles.input}
-            placeholder="Password"
-            placeholderTextColor={colors.stone}
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-          />
+          {/* Email */}
+          <View>
+            <TextInput
+              style={[styles.input, emailError && styles.inputError]}
+              placeholder="Email"
+              placeholderTextColor={colors.stone}
+              value={email}
+              onChangeText={(t) => {
+                setEmail(t);
+                if (emailError) setEmailError(undefined);
+              }}
+              autoCapitalize="none"
+              keyboardType="email-address"
+            />
+            {emailError && <Text style={styles.errorText}>{emailError}</Text>}
+          </View>
+
+          {/* Password — PasswordInput with show/hide eye. */}
+          <View>
+            <PasswordInput
+              inputStyle={styles.input}
+              hasError={!!passwordError}
+              placeholder="Password"
+              value={password}
+              onChangeText={(t) => {
+                setPassword(t);
+                if (passwordError) setPasswordError(undefined);
+              }}
+            />
+            {passwordError && (
+              <Text style={styles.errorText}>{passwordError}</Text>
+            )}
+          </View>
         </View>
 
         {/* Forgot password link */}
@@ -104,6 +144,7 @@ export default function LoginScreen() {
             setShowForgot(true);
             setResetEmail(email);
             setResetSent(false);
+            setResetEmailError(undefined);
           }}
         >
           <Text style={styles.forgotText}>Forgot password?</Text>
@@ -171,14 +212,25 @@ export default function LoginScreen() {
                   password.
                 </Text>
                 <TextInput
-                  style={styles.modalInput}
+                  style={[
+                    styles.modalInput,
+                    resetEmailError && styles.inputError,
+                  ]}
                   placeholder="Email address"
                   placeholderTextColor={colors.stone}
                   value={resetEmail}
-                  onChangeText={setResetEmail}
+                  onChangeText={(t) => {
+                    setResetEmail(t);
+                    if (resetEmailError) setResetEmailError(undefined);
+                  }}
                   autoCapitalize="none"
                   keyboardType="email-address"
                 />
+                {resetEmailError && (
+                  <Text style={[styles.errorText, styles.modalErrorText]}>
+                    {resetEmailError}
+                  </Text>
+                )}
                 <TouchableOpacity
                   style={[styles.modalBtn, resetLoading && { opacity: 0.6 }]}
                   onPress={handleForgotPassword}
@@ -233,10 +285,27 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.charcoal,
   },
+  inputError: {
+    borderColor: "#C0392B",
+    borderWidth: 1,
+  },
+  errorText: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: "#C0392B",
+    marginTop: 4,
+    marginLeft: 4,
+  },
+  modalErrorText: {
+    marginHorizontal: spacing.md,
+    marginTop: -spacing.sm,
+    marginBottom: spacing.sm,
+  },
   forgotBtn: {
     alignSelf: "flex-end",
     marginBottom: spacing.lg,
     paddingVertical: 4,
+    marginTop: spacing.sm,
   },
   forgotText: { fontFamily: fonts.sans, fontSize: 12, color: colors.gold },
   btn: {

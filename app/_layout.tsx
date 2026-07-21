@@ -1,5 +1,7 @@
 // app/_layout.tsx
-// UPDATED: Initialize push notification handler and register tokens
+// UPDATED: registers the auth/reset-password route and prevents the navigator
+// from redirecting the user off the reset screen (the reset link signs them in,
+// which would otherwise bounce them away before they can set a new password).
 
 import { UserProvider, useUser } from "@/lib/UserContext";
 import {
@@ -36,6 +38,14 @@ function RootNavigator({ session }: { session: Session | null }) {
     const inAuthGroup = segments[0] === "auth";
     const inAdminGroup = segments[0] === "admin";
 
+    // The reset-password screen signs the user in via the recovery link, which
+    // would normally trigger a redirect away from /auth. Never redirect off it —
+    // the user must stay on this screen to set their new password. The reset
+    // screen itself sends them to /auth/login once they're done.
+    const onResetScreen =
+      segments[0] === "auth" && segments[1] === "reset-password";
+    if (onResetScreen) return;
+
     // Signed out — role will be null, send to login
     if (!session) {
       if (!inAuthGroup) {
@@ -69,6 +79,8 @@ function RootNavigator({ session }: { session: Session | null }) {
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="auth/login" />
       <Stack.Screen name="auth/signup" />
+      {/* Password reset — opened from the email deep link */}
+      <Stack.Screen name="auth/reset-password" />
       <Stack.Screen name="admin" />
     </Stack>
   );

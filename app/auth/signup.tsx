@@ -1,17 +1,28 @@
+// app/auth/signup.tsx
+// Inline validation (name, email, phone, password) + PasswordInput with a
+// show/hide eye toggle. Phone is required.
+
+import PasswordInput from "@/components/PasswordInput";
 import { colors, fonts, spacing } from "@/constants/theme";
 import { supabase } from "@/lib/supabase";
+import {
+  validateEmail,
+  validateName,
+  validatePassword,
+  validatePhone,
+} from "@/lib/validation";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import {
-    Alert,
-    Image,
-    KeyboardAvoidingView,
-    Platform,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  Alert,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -23,30 +34,62 @@ export default function SignupScreen() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
 
+  // Per-field error messages, shown in red under each field.
+  const [errors, setErrors] = useState<{
+    fullName?: string;
+    email?: string;
+    phone?: string;
+    password?: string;
+  }>({});
+
+  // Validate all fields at once so every problem lights up together.
+  function validateForm(): boolean {
+    const nameResult = validateName(fullName);
+    const emailResult = validateEmail(email);
+    const phoneResult = validatePhone(phone);
+    const passwordResult = validatePassword(password);
+
+    setErrors({
+      fullName: nameResult.valid ? undefined : nameResult.error,
+      email: emailResult.valid ? undefined : emailResult.error,
+      phone: phoneResult.valid ? undefined : phoneResult.error,
+      password: passwordResult.valid ? undefined : passwordResult.error,
+    });
+
+    return (
+      nameResult.valid &&
+      emailResult.valid &&
+      phoneResult.valid &&
+      passwordResult.valid
+    );
+  }
+
   async function handleSignup() {
+    // Client-side gate — don't hit the network if anything's invalid.
+    if (!validateForm()) return;
+
     setLoading(true);
 
-    // Pass name and phone as metadata so the database trigger
-    // can automatically create the profile when the user signs up
+    // Send trimmed values so no stray whitespace is stored. Name + phone go in
+    // as metadata for the profile-creation trigger.
     const { error } = await supabase.auth.signUp({
-      email,
+      email: email.trim(),
       password,
       options: {
         data: {
-          full_name: fullName,
-          phone: phone,
+          full_name: fullName.trim(),
+          phone: phone.trim(),
         },
       },
     });
 
     if (error) {
+      // Server errors (e.g. email already registered) aren't field-specific.
       Alert.alert("Error", error.message);
       setLoading(false);
       return;
     }
 
-    // No email confirmation needed during development
-    // User is automatically logged in and redirected to main app
     setLoading(false);
   }
 
@@ -68,38 +111,82 @@ export default function SignupScreen() {
         <Text style={styles.subtitle}>Book and manage your appointments</Text>
 
         <View style={styles.form}>
-          <TextInput
-            style={styles.input}
-            placeholder="Full name"
-            placeholderTextColor={colors.stone}
-            value={fullName}
-            onChangeText={setFullName}
-          />
-          <TextInput
-            style={styles.input}
-            placeholder="Email"
-            placeholderTextColor={colors.stone}
-            value={email}
-            onChangeText={setEmail}
-            autoCapitalize="none"
-            keyboardType="email-address"
-          />
-          <TextInput
-            style={styles.input}
-            placeholder="Phone number"
-            placeholderTextColor={colors.stone}
-            value={phone}
-            onChangeText={setPhone}
-            keyboardType="phone-pad"
-          />
-          <TextInput
-            style={styles.input}
-            placeholder="Password"
-            placeholderTextColor={colors.stone}
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-          />
+          {/* Full name */}
+          <View>
+            <TextInput
+              style={[styles.input, errors.fullName && styles.inputError]}
+              placeholder="Full name"
+              placeholderTextColor={colors.stone}
+              value={fullName}
+              onChangeText={(t) => {
+                setFullName(t);
+                if (errors.fullName)
+                  setErrors((e) => ({ ...e, fullName: undefined }));
+              }}
+            />
+            {errors.fullName && (
+              <Text style={styles.errorText}>{errors.fullName}</Text>
+            )}
+          </View>
+
+          {/* Email */}
+          <View>
+            <TextInput
+              style={[styles.input, errors.email && styles.inputError]}
+              placeholder="Email"
+              placeholderTextColor={colors.stone}
+              value={email}
+              onChangeText={(t) => {
+                setEmail(t);
+                if (errors.email)
+                  setErrors((e) => ({ ...e, email: undefined }));
+              }}
+              autoCapitalize="none"
+              keyboardType="email-address"
+            />
+            {errors.email && (
+              <Text style={styles.errorText}>{errors.email}</Text>
+            )}
+          </View>
+
+          {/* Phone */}
+          <View>
+            <TextInput
+              style={[styles.input, errors.phone && styles.inputError]}
+              placeholder="Phone number"
+              placeholderTextColor={colors.stone}
+              value={phone}
+              onChangeText={(t) => {
+                setPhone(t);
+                if (errors.phone)
+                  setErrors((e) => ({ ...e, phone: undefined }));
+              }}
+              keyboardType="phone-pad"
+            />
+            {errors.phone && (
+              <Text style={styles.errorText}>{errors.phone}</Text>
+            )}
+          </View>
+
+          {/* Password — reusable PasswordInput with show/hide eye. The
+              component owns secureTextEntry, the error border, and the
+              right-padding for the icon; we just pass value/handler/error. */}
+          <View>
+            <PasswordInput
+              inputStyle={styles.input}
+              hasError={!!errors.password}
+              placeholder="Password"
+              value={password}
+              onChangeText={(t) => {
+                setPassword(t);
+                if (errors.password)
+                  setErrors((e) => ({ ...e, password: undefined }));
+              }}
+            />
+            {errors.password && (
+              <Text style={styles.errorText}>{errors.password}</Text>
+            )}
+          </View>
         </View>
 
         <TouchableOpacity
@@ -171,6 +258,17 @@ const styles = StyleSheet.create({
     fontFamily: fonts.sans,
     fontSize: 14,
     color: colors.charcoal,
+  },
+  inputError: {
+    borderColor: "#C0392B",
+    borderWidth: 1,
+  },
+  errorText: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: "#C0392B",
+    marginTop: 4,
+    marginLeft: 4,
   },
   btn: {
     backgroundColor: colors.charcoal,

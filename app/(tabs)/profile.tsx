@@ -1,9 +1,13 @@
+import PasswordInput from "@/components/PasswordInput";
 import { POLICIES } from "@/constants/policies";
 import { BUSINESS_INFO } from "@/constants/services";
 import { colors, fonts, spacing } from "@/constants/theme";
 import { supabase } from "@/lib/supabase";
+// Password strength validator for the secure change-password flow.
+import { validatePassword } from "@/lib/validation";
 import { useEffect, useState } from "react";
 import {
+  Alert,
   Image,
   Linking,
   Modal,
@@ -55,8 +59,12 @@ export default function ProfileScreen() {
   const [reviews, setReviews] = useState<Review[]>([]);
   const [avgRating, setAvgRating] = useState<number | null>(null);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
-  const [newPassword, setNewPassword] = useState("");
   const [passwordLoading, setPasswordLoading] = useState(false);
+  // Secure change-password flow: three separate fields + one inline error.
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string | undefined>();
   const [activeTab, setActiveTab] = useState<"upcoming" | "past">("upcoming");
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [reviewBooking, setReviewBooking] = useState<Booking | null>(null);
@@ -175,16 +183,84 @@ export default function ProfileScreen() {
     setCancelBooking(null);
   }
 
+  // Reset every field + error in the password modal. Called on cancel and after
+  // a successful change so the modal never reopens with stale input.
+  function resetPasswordModal() {
+    setShowPasswordModal(false);
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setPasswordError(undefined);
+  }
+
   async function handleChangePassword() {
-    setPasswordLoading(true);
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
-    setPasswordLoading(false);
-    if (error) {
-      console.error(error.message);
+    // 1. All three fields required.
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      setPasswordError("Please fill in all password fields.");
       return;
     }
-    setShowPasswordModal(false);
-    setNewPassword("");
+
+    // 2. New password must meet the strength rule.
+    const strength = validatePassword(newPassword);
+    if (!strength.valid) {
+      setPasswordError(strength.error);
+      return;
+    }
+
+    // 3. New and confirm must match.
+    if (newPassword !== confirmPassword) {
+      setPasswordError("New passwords don't match.");
+      return;
+    }
+
+    // 4. Don't allow reusing the current password.
+    if (newPassword === currentPassword) {
+      setPasswordError("New password must be different from the current one.");
+      return;
+    }
+
+    setPasswordError(undefined);
+    setPasswordLoading(true);
+
+    // 5. Re-authenticate: verify the CURRENT password before allowing a change.
+    //    We do this by signing in again with the user's email + current
+    //    password. If it fails, the current password was wrong.
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user?.email) {
+      setPasswordLoading(false);
+      setPasswordError("Couldn't verify your account. Please sign in again.");
+      return;
+    }
+
+    const { error: reauthError } = await supabase.auth.signInWithPassword({
+      email: user.email,
+      password: currentPassword,
+    });
+
+    if (reauthError) {
+      setPasswordLoading(false);
+      setPasswordError("Current password is incorrect.");
+      return;
+    }
+
+    // 6. Current password verified — update to the new password.
+    const { error: updateError } = await supabase.auth.updateUser({
+      password: newPassword,
+    });
+
+    setPasswordLoading(false);
+
+    if (updateError) {
+      setPasswordError(updateError.message);
+      return;
+    }
+
+    // Success — close, clear, and confirm.
+    resetPasswordModal();
+    Alert.alert("Success", "Your password has been updated.");
   }
 
   async function handleSubmitReview() {
@@ -650,28 +726,66 @@ export default function ProfileScreen() {
         <View style={{ height: spacing.xl }} />
       </ScrollView>
 
-      {/* Change Password Modal */}
+      {/* Change Password Modal — secure flow: current + new + confirm, with a
+          re-auth check on the current password before updating. */}
       <Modal
         visible={showPasswordModal}
         transparent
         animationType="fade"
-        onRequestClose={() => setShowPasswordModal(false)}
+        onRequestClose={resetPasswordModal}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalAccent} />
             <Text style={styles.modalTitle}>Change Password</Text>
             <Text style={styles.modalSubtitle}>
-              Enter your new password below
+              Enter your current password, then choose a new one
             </Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="New password"
-              placeholderTextColor={colors.stone}
-              secureTextEntry
-              value={newPassword}
-              onChangeText={setNewPassword}
+
+            {/* Current password */}
+            <PasswordInput
+              inputStyle={styles.modalInput}
+              placeholder="Current password"
+              value={currentPassword}
+              onChangeText={(t) => {
+                setCurrentPassword(t);
+                if (passwordError) setPasswordError(undefined);
+              }}
             />
+
+            {/* New password */}
+            <PasswordInput
+              inputStyle={styles.modalInput}
+              placeholder="New password"
+              value={newPassword}
+              onChangeText={(t) => {
+                setNewPassword(t);
+                if (passwordError) setPasswordError(undefined);
+              }}
+            />
+
+            {/* Confirm new password */}
+            <PasswordInput
+              inputStyle={styles.modalInput}
+              placeholder="Confirm new password"
+              value={confirmPassword}
+              onChangeText={(t) => {
+                setConfirmPassword(t);
+                if (passwordError) setPasswordError(undefined);
+              }}
+            />
+
+            {/* Inline error */}
+            {passwordError && (
+              <Text style={styles.passwordErrorText}>{passwordError}</Text>
+            )}
+
+            {/* Strength hint */}
+            <Text style={styles.passwordHint}>
+              At least 8 characters, with uppercase, lowercase, a number, and a
+              special character.
+            </Text>
+
             <TouchableOpacity
               style={[styles.modalBtn, passwordLoading && { opacity: 0.6 }]}
               onPress={handleChangePassword}
@@ -683,7 +797,7 @@ export default function ProfileScreen() {
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.modalCancelBtn}
-              onPress={() => setShowPasswordModal(false)}
+              onPress={resetPasswordModal}
             >
               <Text style={styles.modalCancelText}>Cancel</Text>
             </TouchableOpacity>
@@ -1207,6 +1321,25 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: 4,
     marginBottom: spacing.sm,
+  },
+  // Inline error text inside the password modal.
+  passwordErrorText: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: "#C0392B",
+    textAlign: "center",
+    marginHorizontal: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  // Strength-rule hint under the password fields.
+  passwordHint: {
+    fontFamily: fonts.sans,
+    fontSize: 10,
+    color: colors.stone,
+    textAlign: "center",
+    marginHorizontal: spacing.md,
+    marginBottom: spacing.md,
+    lineHeight: 15,
   },
   modalInput: {
     backgroundColor: colors.white,
