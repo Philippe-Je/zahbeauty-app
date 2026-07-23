@@ -14,6 +14,10 @@ import {
   type AccountState,
 } from "@/lib/account";
 import { supabase } from "@/lib/supabase";
+// Role is read from context so we can hide destructive account actions from
+// the admin (Freedza) — she shouldn't be able to self-delete the business's
+// only admin account.
+import { useUser } from "@/lib/UserContext";
 // Password strength validator for the secure change-password flow.
 import { validatePassword } from "@/lib/validation";
 // File writing + native share sheet for the data export.
@@ -72,6 +76,11 @@ const IMPROVEMENT_OPTIONS = [
 ];
 
 export default function ProfileScreen() {
+  // Role from context — used to hide the destructive Account Settings actions
+  // from admins.
+  const { role } = useUser();
+  const isAdmin = role === "admin";
+
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -910,93 +919,104 @@ export default function ProfileScreen() {
 
         {/* Account Settings — data export, suspend, and delete.
             Placed near the bottom, above Sign Out, since these are
-            infrequent/destructive actions. */}
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>ACCOUNT SETTINGS</Text>
-          <View style={styles.card}>
-            {/* Download My Data (GDPR/CCPA data portability) */}
-            <TouchableOpacity
-              style={styles.contactRow}
-              onPress={handleDownloadData}
-              disabled={exportLoading}
-            >
-              <View style={{ flex: 1 }}>
-                <Text style={styles.accountActionLabel}>Download My Data</Text>
-                <Text style={styles.accountActionHint}>
-                  Export a copy of your profile, bookings, and reviews
-                </Text>
-              </View>
-              {exportLoading ? (
-                <ActivityIndicator color={colors.gold} size="small" />
-              ) : (
-                <Text style={[styles.contactValue, { color: colors.gold }]}>
-                  Export →
-                </Text>
-              )}
-            </TouchableOpacity>
+            infrequent/destructive actions.
 
-            <View style={styles.divider} />
-
-            {/* Suspend */}
-            <TouchableOpacity
-              style={styles.contactRow}
-              onPress={() => setAccountModal("suspend")}
-              disabled={accountLoading || deletionPending}
-            >
-              <View style={{ flex: 1 }}>
-                <Text style={styles.accountActionLabel}>Suspend Account</Text>
-                <Text style={styles.accountActionHint}>
-                  Temporarily pause your account — reactivate any time
-                </Text>
-              </View>
-              <Text style={[styles.contactValue, { color: colors.stone }]}>
-                →
-              </Text>
-            </TouchableOpacity>
-
-            <View style={styles.divider} />
-
-            {/* Delete — destructive, styled red. If a deletion is already
-                pending we show the cancel action instead. */}
-            {deletionPending ? (
+            HIDDEN FOR ADMINS: Freedza is the business's only admin. If she
+            self-deleted or suspended her own account, the studio would lose
+            its admin access entirely. Admins who need account changes should
+            go through the developer instead. */}
+        {!isAdmin && (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>ACCOUNT SETTINGS</Text>
+            <View style={styles.card}>
+              {/* Download My Data (GDPR/CCPA data portability) */}
               <TouchableOpacity
                 style={styles.contactRow}
-                onPress={handleCancelDeletion}
-                disabled={accountLoading}
+                onPress={handleDownloadData}
+                disabled={exportLoading}
               >
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.accountActionLabel}>Cancel Deletion</Text>
+                  <Text style={styles.accountActionLabel}>
+                    Download My Data
+                  </Text>
                   <Text style={styles.accountActionHint}>
-                    Keep your account and stop the scheduled deletion
+                    Export a copy of your profile, bookings, and reviews
                   </Text>
                 </View>
-                <Text style={[styles.contactValue, { color: colors.gold }]}>
-                  Cancel →
-                </Text>
+                {exportLoading ? (
+                  <ActivityIndicator color={colors.gold} size="small" />
+                ) : (
+                  <Text style={[styles.contactValue, { color: colors.gold }]}>
+                    Export →
+                  </Text>
+                )}
               </TouchableOpacity>
-            ) : (
+
+              <View style={styles.divider} />
+
+              {/* Suspend */}
               <TouchableOpacity
                 style={styles.contactRow}
-                onPress={() => setAccountModal("delete")}
-                disabled={accountLoading}
+                onPress={() => setAccountModal("suspend")}
+                disabled={accountLoading || deletionPending}
               >
                 <View style={{ flex: 1 }}>
-                  <Text
-                    style={[styles.accountActionLabel, { color: "#C0392B" }]}
-                  >
-                    Delete Account
-                  </Text>
+                  <Text style={styles.accountActionLabel}>Suspend Account</Text>
                   <Text style={styles.accountActionHint}>
-                    Permanently delete your account and all data
+                    Temporarily pause your account — reactivate any time
                   </Text>
                 </View>
-                <Text style={[styles.contactValue, { color: "#C0392B" }]}>
+                <Text style={[styles.contactValue, { color: colors.stone }]}>
                   →
                 </Text>
               </TouchableOpacity>
-            )}
+
+              <View style={styles.divider} />
+
+              {/* Delete — destructive, styled red. If a deletion is already
+                pending we show the cancel action instead. */}
+              {deletionPending ? (
+                <TouchableOpacity
+                  style={styles.contactRow}
+                  onPress={handleCancelDeletion}
+                  disabled={accountLoading}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.accountActionLabel}>
+                      Cancel Deletion
+                    </Text>
+                    <Text style={styles.accountActionHint}>
+                      Keep your account and stop the scheduled deletion
+                    </Text>
+                  </View>
+                  <Text style={[styles.contactValue, { color: colors.gold }]}>
+                    Cancel →
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={styles.contactRow}
+                  onPress={() => setAccountModal("delete")}
+                  disabled={accountLoading}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={[styles.accountActionLabel, { color: "#C0392B" }]}
+                    >
+                      Delete Account
+                    </Text>
+                    <Text style={styles.accountActionHint}>
+                      Permanently delete your account and all data
+                    </Text>
+                  </View>
+                  <Text style={[styles.contactValue, { color: "#C0392B" }]}>
+                    →
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
           </View>
-        </View>
+        )}
 
         {/* Sign Out */}
         <View style={styles.section}>

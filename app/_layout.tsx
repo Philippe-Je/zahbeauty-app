@@ -1,7 +1,8 @@
 // app/_layout.tsx
-// UPDATED: registers the auth/reset-password route and prevents the navigator
-// from redirecting the user off the reset screen (the reset link signs them in,
-// which would otherwise bounce them away before they can set a new password).
+// UPDATED: the root navigator now checks the account STATUS as well as the
+// role. A suspended or pending-deletion user is routed to the reactivation
+// screen instead of into the app, so a "deleted" account can't be used
+// normally during the 30-day grace period.
 
 import { UserProvider, useUser } from "@/lib/UserContext";
 import {
@@ -29,10 +30,10 @@ SplashScreen.preventAutoHideAsync();
 function RootNavigator({ session }: { session: Session | null }) {
   const router = useRouter();
   const segments = useSegments();
-  const { role, roleLoading } = useUser();
+  const { role, roleLoading, status } = useUser();
 
   useEffect(() => {
-    // Always wait for role to finish loading
+    // Always wait for the profile (role + status) to finish loading
     if (roleLoading) return;
 
     const inAuthGroup = segments[0] === "auth";
@@ -57,6 +58,25 @@ function RootNavigator({ session }: { session: Session | null }) {
     // Signed in but role not resolved yet — wait
     if (role === null) return;
 
+    // ---- ACCOUNT STATUS GATE ----
+    // Checked BEFORE the role routing below, so a suspended/pending-deletion
+    // user never slips through to the app (or admin dashboard) first.
+    const onReactivateScreen =
+      segments[0] === "auth" && segments[1] === "reactivate";
+
+    if (status === "suspended" || status === "pending_deletion") {
+      // Send them to the reactivation screen and keep them there until they
+      // either reactivate (status flips to 'active' and this effect re-runs)
+      // or sign out.
+      if (!onReactivateScreen) {
+        router.replace("/auth/reactivate" as any);
+      }
+      return;
+    }
+
+    // Account is active — if they're sitting on the reactivation screen (e.g.
+    // they just reactivated), fall through to the normal role routing below.
+
     // Admin → admin dashboard
     if (role === "admin") {
       if (!inAdminGroup) {
@@ -72,7 +92,7 @@ function RootNavigator({ session }: { session: Session | null }) {
       }
       return;
     }
-  }, [session, role, roleLoading]);
+  }, [session, role, roleLoading, status]);
 
   return (
     <Stack screenOptions={{ headerShown: false }}>
@@ -81,6 +101,8 @@ function RootNavigator({ session }: { session: Session | null }) {
       <Stack.Screen name="auth/signup" />
       {/* Password reset — opened from the email deep link */}
       <Stack.Screen name="auth/reset-password" />
+      {/* Reactivation — for suspended / pending-deletion accounts */}
+      <Stack.Screen name="auth/reactivate" />
       <Stack.Screen name="admin" />
     </Stack>
   );
