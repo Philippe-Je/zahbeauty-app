@@ -2,11 +2,29 @@ import PasswordInput from "@/components/PasswordInput";
 import { POLICIES } from "@/constants/policies";
 import { BUSINESS_INFO } from "@/constants/services";
 import { colors, fonts, spacing } from "@/constants/theme";
+// Account management: suspend, request deletion, reactivate, export data.
+import {
+  DELETION_GRACE_DAYS,
+  exportUserData,
+  formatExportAsText,
+  getAccountState,
+  reactivateAccount,
+  requestAccountDeletion,
+  suspendAccount,
+  type AccountState,
+} from "@/lib/account";
 import { supabase } from "@/lib/supabase";
 // Password strength validator for the secure change-password flow.
 import { validatePassword } from "@/lib/validation";
+// File writing + native share sheet for the data export.
+// NOTE: expo-file-system was rewritten in SDK 54 — it now uses a class-based
+// API (File / Paths) instead of the old cacheDirectory + writeAsStringAsync
+// functions, which moved to "expo-file-system/legacy".
+import { File, Paths } from "expo-file-system";
+import * as Sharing from "expo-sharing";
 import { useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Image,
   Linking,
@@ -80,10 +98,22 @@ export default function ProfileScreen() {
     "all" | "positive" | "critical"
   >("all");
 
+  // ---- Account management state ----
+  // Current account status (active / suspended / pending_deletion) so the UI can
+  // show a banner and swap the buttons when deletion is already pending.
+  const [accountState, setAccountState] = useState<AccountState | null>(null);
+  // Which confirmation modal is open: 'suspend' or 'delete'. Null = closed.
+  const [accountModal, setAccountModal] = useState<"suspend" | "delete" | null>(
+    null,
+  );
+  const [accountLoading, setAccountLoading] = useState(false);
+  const [exportLoading, setExportLoading] = useState(false);
+
   useEffect(() => {
     fetchProfile();
     fetchBookings();
     fetchReviews();
+    fetchAccountState();
   }, []);
 
   async function fetchProfile() {
@@ -97,6 +127,17 @@ export default function ProfileScreen() {
       .eq("id", user.id)
       .single();
     if (data) setProfile(data);
+  }
+
+  // Load the account status so we know whether to show the normal actions or a
+  // "deletion scheduled" banner with a cancel option.
+  async function fetchAccountState() {
+    try {
+      const state = await getAccountState();
+      setAccountState(state);
+    } catch (e) {
+      console.error("Error loading account state:", e);
+    }
   }
 
   async function fetchBookings() {
@@ -181,6 +222,128 @@ export default function ProfileScreen() {
     }
     setShowCancelModal(false);
     setCancelBooking(null);
+  }
+
+  // ---- Account actions ----
+
+  // Suspend: flags the account, then signs out. Logging back in will offer
+  // reactivation (handled by the login routing in a later stage).
+  async function handleSuspendAccount() {
+    try {
+      setAccountLoading(true);
+      await suspendAccount();
+      setAccountModal(null);
+      Alert.alert(
+        "Account suspended",
+        "Your account is paused. Sign in any time to reactivate it.",
+        [
+          {
+            text: "OK",
+            onPress: async () => {
+              await supabase.auth.signOut();
+            },
+          },
+        ],
+      );
+    } catch (e: any) {
+      Alert.alert("Error", e.message || "Couldn't suspend your account.");
+    } finally {
+      setAccountLoading(false);
+    }
+  }
+
+  // Delete: starts the 30-day grace period, then signs out. Nothing is actually
+  // removed yet — the user can cancel by signing in before the deletion date.
+  async function handleDeleteAccount() {
+    try {
+      setAccountLoading(true);
+      const deletionDate = await requestAccountDeletion();
+      setAccountModal(null);
+      const readable = new Date(deletionDate).toLocaleDateString("en-US", {
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+      });
+      Alert.alert(
+        "Deletion scheduled",
+        `Your account and data will be permanently deleted on ${readable}. ` +
+          `You can cancel any time before then by signing in.`,
+        [
+          {
+            text: "OK",
+            onPress: async () => {
+              await supabase.auth.signOut();
+            },
+          },
+        ],
+      );
+    } catch (e: any) {
+      Alert.alert("Error", e.message || "Couldn't schedule deletion.");
+    } finally {
+      setAccountLoading(false);
+    }
+  }
+
+  // Cancel a pending deletion (or un-suspend) from inside the app.
+  async function handleCancelDeletion() {
+    try {
+      setAccountLoading(true);
+      await reactivateAccount();
+      await fetchAccountState();
+      Alert.alert("Deletion cancelled", "Your account is active again.");
+    } catch (e: any) {
+      Alert.alert("Error", e.message || "Couldn't cancel deletion.");
+    } finally {
+      setAccountLoading(false);
+    }
+  }
+
+  // Export: assemble the user's data as JSON, write it to a temp file, and open
+  // the native share sheet so they can save it to Files, AirDrop it, email it,
+  // etc. This satisfies the GDPR/CCPA right to data portability.
+  async function handleDownloadData() {
+    try {
+      setExportLoading(true);
+
+      // Check the device can actually present a share sheet before doing work.
+      const canShare = await Sharing.isAvailableAsync();
+      if (!canShare) {
+        Alert.alert("Not available", "Sharing isn't available on this device.");
+        return;
+      }
+
+      const data = await exportUserData();
+      // Format as a readable plain-text document rather than raw JSON — most
+      // clients aren't technical and a wall of braces tells them nothing.
+      const text = formatExportAsText(data);
+
+      // Write to the app's cache directory with a dated filename.
+      // SDK 54 API: construct a File from a base directory (Paths.cache) plus a
+      // name, create it, then write the string. Replaces the old
+      // FileSystem.writeAsStringAsync(cacheDirectory + name, ...) call.
+      const stamp = new Date().toISOString().split("T")[0];
+      const file = new File(Paths.cache, `ZahBeauty-My-Data-${stamp}.txt`);
+
+      // If a previous export from today is still in the cache, remove it first
+      // so create() doesn't fail on an existing file.
+      if (file.exists) {
+        file.delete();
+      }
+      file.create();
+      file.write(text);
+
+      // Hand it to the OS share sheet.
+      await Sharing.shareAsync(file.uri, {
+        mimeType: "text/plain",
+        dialogTitle: "Export your ZahBeauty data",
+        UTI: "public.plain-text",
+      });
+    } catch (e: any) {
+      console.error("Data export failed:", e);
+      Alert.alert("Error", e.message || "Couldn't export your data.");
+    } finally {
+      setExportLoading(false);
+    }
   }
 
   // Reset every field + error in the password modal. Called on cancel and after
@@ -360,6 +523,16 @@ export default function ProfileScreen() {
     );
   };
 
+  // Is a deletion currently scheduled? Drives the warning banner + cancel button.
+  const deletionPending = accountState?.status === "pending_deletion";
+  const deletionDateReadable = accountState?.deletion_date
+    ? new Date(accountState.deletion_date).toLocaleDateString("en-US", {
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+      })
+    : null;
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView showsVerticalScrollIndicator={false}>
@@ -395,6 +568,28 @@ export default function ProfileScreen() {
             </Text>
           </View>
         </View>
+
+        {/* Pending-deletion banner — shown at the top so it's impossible to miss
+            if the user has a deletion scheduled. Offers a one-tap cancel. */}
+        {deletionPending && (
+          <View style={styles.deletionBanner}>
+            <Text style={styles.deletionBannerTitle}>Deletion scheduled</Text>
+            <Text style={styles.deletionBannerText}>
+              Your account and all your data will be permanently deleted
+              {deletionDateReadable ? ` on ${deletionDateReadable}` : ""}. You
+              can cancel any time before then.
+            </Text>
+            <TouchableOpacity
+              style={styles.deletionBannerBtn}
+              onPress={handleCancelDeletion}
+              disabled={accountLoading}
+            >
+              <Text style={styles.deletionBannerBtnText}>
+                {accountLoading ? "Cancelling..." : "Cancel Deletion"}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* My Account */}
         <View style={styles.section}>
@@ -713,6 +908,96 @@ export default function ProfileScreen() {
           </View>
         </View>
 
+        {/* Account Settings — data export, suspend, and delete.
+            Placed near the bottom, above Sign Out, since these are
+            infrequent/destructive actions. */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>ACCOUNT SETTINGS</Text>
+          <View style={styles.card}>
+            {/* Download My Data (GDPR/CCPA data portability) */}
+            <TouchableOpacity
+              style={styles.contactRow}
+              onPress={handleDownloadData}
+              disabled={exportLoading}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={styles.accountActionLabel}>Download My Data</Text>
+                <Text style={styles.accountActionHint}>
+                  Export a copy of your profile, bookings, and reviews
+                </Text>
+              </View>
+              {exportLoading ? (
+                <ActivityIndicator color={colors.gold} size="small" />
+              ) : (
+                <Text style={[styles.contactValue, { color: colors.gold }]}>
+                  Export →
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            <View style={styles.divider} />
+
+            {/* Suspend */}
+            <TouchableOpacity
+              style={styles.contactRow}
+              onPress={() => setAccountModal("suspend")}
+              disabled={accountLoading || deletionPending}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={styles.accountActionLabel}>Suspend Account</Text>
+                <Text style={styles.accountActionHint}>
+                  Temporarily pause your account — reactivate any time
+                </Text>
+              </View>
+              <Text style={[styles.contactValue, { color: colors.stone }]}>
+                →
+              </Text>
+            </TouchableOpacity>
+
+            <View style={styles.divider} />
+
+            {/* Delete — destructive, styled red. If a deletion is already
+                pending we show the cancel action instead. */}
+            {deletionPending ? (
+              <TouchableOpacity
+                style={styles.contactRow}
+                onPress={handleCancelDeletion}
+                disabled={accountLoading}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.accountActionLabel}>Cancel Deletion</Text>
+                  <Text style={styles.accountActionHint}>
+                    Keep your account and stop the scheduled deletion
+                  </Text>
+                </View>
+                <Text style={[styles.contactValue, { color: colors.gold }]}>
+                  Cancel →
+                </Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={styles.contactRow}
+                onPress={() => setAccountModal("delete")}
+                disabled={accountLoading}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[styles.accountActionLabel, { color: "#C0392B" }]}
+                  >
+                    Delete Account
+                  </Text>
+                  <Text style={styles.accountActionHint}>
+                    Permanently delete your account and all data
+                  </Text>
+                </View>
+                <Text style={[styles.contactValue, { color: "#C0392B" }]}>
+                  →
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+
         {/* Sign Out */}
         <View style={styles.section}>
           <TouchableOpacity
@@ -725,6 +1010,77 @@ export default function ProfileScreen() {
 
         <View style={{ height: spacing.xl }} />
       </ScrollView>
+
+      {/* Account action confirmation modal — one modal handles both suspend
+          and delete, with copy that changes based on which was tapped. */}
+      <Modal
+        visible={accountModal !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAccountModal(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View
+              style={[
+                styles.modalAccent,
+                accountModal === "delete" && { backgroundColor: "#C0392B" },
+              ]}
+            />
+            <Text style={styles.modalTitle}>
+              {accountModal === "delete" ? "Delete Account" : "Suspend Account"}
+            </Text>
+
+            <Text style={styles.modalNote}>
+              {accountModal === "delete"
+                ? `Your account will be scheduled for permanent deletion in ${DELETION_GRACE_DAYS} days. ` +
+                  `During that time you can sign in and cancel. After that, your profile, ` +
+                  `bookings, and reviews are permanently erased and cannot be recovered.`
+                : `Your account will be paused and you'll be signed out. Your data is kept — ` +
+                  `sign in any time to reactivate. Any upcoming appointments remain booked.`}
+            </Text>
+
+            <TouchableOpacity
+              style={[
+                styles.modalBtn,
+                {
+                  marginTop: spacing.md,
+                  backgroundColor:
+                    accountModal === "delete" ? "#C0392B" : colors.charcoal,
+                },
+                accountLoading && { opacity: 0.6 },
+              ]}
+              onPress={
+                accountModal === "delete"
+                  ? handleDeleteAccount
+                  : handleSuspendAccount
+              }
+              disabled={accountLoading}
+            >
+              <Text
+                style={[
+                  styles.modalBtnText,
+                  accountModal === "delete" && { color: colors.white },
+                ]}
+              >
+                {accountLoading
+                  ? "Working..."
+                  : accountModal === "delete"
+                    ? "Schedule Deletion"
+                    : "Suspend Account"}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.modalCancelBtn}
+              onPress={() => setAccountModal(null)}
+              disabled={accountLoading}
+            >
+              <Text style={styles.modalCancelText}>Keep My Account</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Change Password Modal — secure flow: current + new + confirm, with a
           re-auth check on the current password before updating. */}
@@ -1076,6 +1432,56 @@ const styles = StyleSheet.create({
     color: colors.charcoal,
     maxWidth: "60%",
     textAlign: "right",
+  },
+  // ---- Account Settings rows ----
+  // Slightly larger/darker than contactLabel since these are actions, and each
+  // has a hint line beneath explaining what it does.
+  accountActionLabel: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 13,
+    color: colors.charcoal,
+  },
+  accountActionHint: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: colors.stone,
+    marginTop: 2,
+    lineHeight: 15,
+  },
+  // ---- Pending-deletion banner ----
+  deletionBanner: {
+    margin: spacing.md,
+    marginBottom: 0,
+    backgroundColor: "#FFF0F0",
+    borderWidth: 1,
+    borderColor: "#E8C4C4",
+    borderRadius: 12,
+    padding: spacing.md,
+  },
+  deletionBannerTitle: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 13,
+    color: "#C0392B",
+    marginBottom: 4,
+  },
+  deletionBannerText: {
+    fontFamily: fonts.sans,
+    fontSize: 12,
+    color: colors.charcoal,
+    lineHeight: 18,
+    marginBottom: spacing.sm,
+  },
+  deletionBannerBtn: {
+    backgroundColor: "#C0392B",
+    borderRadius: 20,
+    paddingVertical: 9,
+    alignItems: "center",
+  },
+  deletionBannerBtnText: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 12,
+    color: colors.white,
+    letterSpacing: 0.5,
   },
   divider: {
     height: 0.5,
