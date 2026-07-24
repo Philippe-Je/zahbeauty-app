@@ -28,7 +28,11 @@ type Booking = {
   deposit_paid: boolean;
   deposit_amount?: number;
   status: string;
-  client_id: string;
+  // Nullable: the scheduled purge sets this to null when a client's account is
+  // permanently deleted, so the booking row survives without pointing at a person.
+  client_id: string | null;
+  // True when this booking was anonymized by the account-deletion purge.
+  client_deleted?: boolean;
   stripe_payment_intent_id?: string;
   profiles: { full_name: string; phone: string } | null;
 };
@@ -194,6 +198,24 @@ export default function AdminDashboard() {
   const isToday = (dateStr: string) =>
     dateStr === new Date().toISOString().split("T")[0];
 
+  // Renders the client name on a booking card. Three cases:
+  //   - client_deleted: the account was purged after its 30-day grace period.
+  //     The booking is kept for revenue history but no longer points at a
+  //     person, so we label it explicitly rather than showing "Unknown", which
+  //     reads like a bug.
+  //   - profile present: normal case, show the name.
+  //   - neither: genuinely missing data, fall back to "Unknown".
+  const renderBookingClientName = (b: Booking) => {
+    if (b.client_deleted) {
+      return <Text style={styles.deletedClientName}>Deleted client</Text>;
+    }
+    return (
+      <Text style={styles.clientName}>
+        {b.profiles?.full_name ?? "Unknown"}
+      </Text>
+    );
+  };
+
   const renderBooking = ({ item }: { item: Booking }) => (
     <View
       style={[styles.card, isToday(item.appointment_date) && styles.cardToday]}
@@ -205,9 +227,7 @@ export default function AdminDashboard() {
       )}
       <View style={styles.cardHeader}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.clientName}>
-            {item.profiles?.full_name ?? "Unknown"}
-          </Text>
+          {renderBookingClientName(item)}
           <Text style={styles.serviceName}>{item.service_name}</Text>
         </View>
         <View
@@ -377,9 +397,7 @@ export default function AdminDashboard() {
       {bookings.map((b) => (
         <View key={b.id} style={styles.revenueRow}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.clientName}>
-              {b.profiles?.full_name ?? "Unknown"}
-            </Text>
+            {renderBookingClientName(b)}
             <Text style={styles.serviceName}>
               {b.service_name} · {formatDate(b.appointment_date)}
             </Text>
@@ -796,6 +814,16 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: "#FAF7F2",
     fontFamily: "DMSans_500Medium",
+    marginBottom: 2,
+  },
+  // Shown instead of a name when the client's account was purged after its
+  // 30-day deletion grace period. Muted + italic so it reads as a state, not
+  // as someone's actual name.
+  deletedClientName: {
+    fontSize: 16,
+    color: colors.stone,
+    fontFamily: "DMSans_400Regular",
+    fontStyle: "italic",
     marginBottom: 2,
   },
   serviceName: { fontSize: 13, color: colors.stone },
