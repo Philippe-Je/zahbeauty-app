@@ -911,9 +911,37 @@ export default function ProfileScreen() {
             {POLICIES.map((policy, i) => (
               <View key={i}>
                 <Text style={styles.policyText}>{policy}</Text>
-                {i < POLICIES.length - 1 && <View style={styles.divider} />}
+                <View style={styles.divider} />
               </View>
             ))}
+            {/* Links to the full hosted legal documents. These open in the browser. */}
+            <TouchableOpacity
+              style={styles.contactRow}
+              onPress={() =>
+                Linking.openURL(
+                  "https://philippe-je.github.io/zahbeauty-legal/terms-of-service",
+                )
+              }
+            >
+              <Text style={styles.contactLabel}>Terms of Service</Text>
+              <Text style={[styles.contactValue, { color: colors.gold }]}>
+                View →
+              </Text>
+            </TouchableOpacity>
+            <View style={styles.divider} />
+            <TouchableOpacity
+              style={styles.contactRow}
+              onPress={() =>
+                Linking.openURL(
+                  "https://philippe-je.github.io/zahbeauty-legal/privacy-policy",
+                )
+              }
+            >
+              <Text style={styles.contactLabel}>Privacy Policy</Text>
+              <Text style={[styles.contactValue, { color: colors.gold }]}>
+                View →
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
 
