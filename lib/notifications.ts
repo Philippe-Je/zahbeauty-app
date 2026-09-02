@@ -21,7 +21,7 @@ export async function registerPushToken(userId: string) {
     const { status } = await Notifications.requestPermissionsAsync();
 
     if (status !== "granted") {
-      console.log("Push notification permission not granted");
+      // Permission denied; nothing to register.
       return;
     }
 
@@ -31,13 +31,12 @@ export async function registerPushToken(userId: string) {
     });
 
     if (token?.data) {
-      // Store token in profiles table
+      // Store token in profiles table. (Not logged: the push token is a
+      // device identifier tied to the user and shouldn't appear in logs.)
       await supabase
         .from("profiles")
         .update({ push_token: token.data })
         .eq("id", userId);
-
-      console.log("Push token registered:", token.data);
     }
   } catch (error) {
     console.error("Error registering push token:", error);
@@ -79,7 +78,7 @@ export async function scheduleLocalNotification(
 
     // Don't schedule if time is in the past
     if (triggerDate < new Date()) {
-      console.log(`Notification time is in the past, skipping: ${triggerDate}`);
+      // Trigger already passed; skip silently.
       return;
     }
 
@@ -107,10 +106,6 @@ export async function scheduleLocalNotification(
       },
     });
 
-    console.log(
-      `Scheduled ${type} notification for booking ${bookingId}:`,
-      triggerDate,
-    );
     return notificationId;
   } catch (error) {
     console.error(`Error scheduling ${type} notification:`, error);
@@ -150,7 +145,6 @@ export async function cancelNotificationsForBooking(bookingId: string) {
           await Notifications.cancelScheduledNotificationAsync(
             (notification as any).identifier,
           );
-          console.log(`Cancelled notification for booking ${bookingId}`);
         }
       } catch (err) {
         console.error("Error processing notification:", err);
@@ -169,7 +163,8 @@ export async function cancelNotificationsForBooking(bookingId: string) {
 export function setNotificationListener() {
   // This is already handled by configureNotificationHandler()
   // But you can add additional custom logic here if needed
-  return Notifications.addNotificationReceivedListener((notification) => {
-    console.log("Notification received:", notification);
+  return Notifications.addNotificationReceivedListener(() => {
+    // Intentionally no logging: a received notification object can include the
+    // body and data payload. Add custom foreground handling here if needed.
   });
 }
