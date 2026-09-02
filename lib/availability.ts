@@ -251,3 +251,69 @@ export function getDayAbbr(dayOfWeek: number): string {
   const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   return days[dayOfWeek] ?? "";
 }
+
+// It turns the weekly recurring schedule into a human-readable summary string
+// for the Profile "Hours" row, so that row always reflects Freedza's real
+// availability instead of a hardcoded label she'd have to keep in sync.
+//
+// Collapsing rule: consecutive days (in Sun..Sat order) that share the exact
+// same open/close time are grouped into a range ("Wed–Sat"). Days with
+// different hours get their own line. Closed days are simply omitted.
+// ----------------------------------------------------------------------------
+
+/**
+ * Build a readable hours summary from the recurring weekly schedule.
+ * Examples:
+ *   All of Wed–Sat 9–10  →  "Wed–Sat · 9:00 AM – 10:00 PM"
+ *   Wed–Fri 9–10, Sat 10–4  →  "Wed–Fri · 9:00 AM – 10:00 PM\nSat · 10:00 AM – 4:00 PM"
+ *   Nothing scheduled  →  "By appointment"
+ *
+ * Pass the map from getRecurringSchedule(). Kept as a pure function (no fetch)
+ * so a screen can fetch once and format synchronously.
+ */
+export function summarizeSchedule(
+  schedule: Record<number, TimeRange>,
+): string {
+  // Walk days in week order (Sun=0 .. Sat=6), collecting open days with their
+  // hours. We group runs of consecutive open days that share identical hours.
+  type Group = { startDay: number; endDay: number; range: TimeRange };
+  const groups: Group[] = [];
+
+  for (let day = 0; day <= 6; day++) {
+    const range = schedule[day];
+    if (!range) continue; // closed that day — skip
+
+    const last = groups[groups.length - 1];
+    // Extend the previous group only if it ended on the immediately preceding
+    // day AND the hours match exactly.
+    if (
+      last &&
+      last.endDay === day - 1 &&
+      last.range.start === range.start &&
+      last.range.end === range.end
+    ) {
+      last.endDay = day;
+    } else {
+      groups.push({ startDay: day, endDay: day, range });
+    }
+  }
+
+  if (groups.length === 0) {
+    // No recurring hours set at all — a sensible fallback rather than blank.
+    return "By appointment";
+  }
+
+  // Render each group as "Wed–Sat · 9:00 AM – 10:00 PM" (or single day
+  // "Sat · ..." when start and end day are the same).
+  const lines = groups.map((g) => {
+    const dayLabel =
+      g.startDay === g.endDay
+        ? getDayAbbr(g.startDay)
+        : `${getDayAbbr(g.startDay)}–${getDayAbbr(g.endDay)}`;
+    const hours = `${formatTime12h(g.range.start)} – ${formatTime12h(g.range.end)}`;
+    return `${dayLabel} · ${hours}`;
+  });
+
+  // One line if everything collapsed; otherwise newline-separated lines.
+  return lines.join("\n");
+}

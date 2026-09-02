@@ -1,6 +1,5 @@
 import PasswordInput from "@/components/PasswordInput";
 import { POLICIES } from "@/constants/policies";
-import { BUSINESS_INFO } from "@/constants/services";
 import { colors, fonts, spacing } from "@/constants/theme";
 // Account management: suspend, request deletion, reactivate, export data.
 import {
@@ -13,6 +12,12 @@ import {
   suspendAccount,
   type AccountState,
 } from "@/lib/account";
+// Weekly hours summary, derived from the same availability data that drives
+// the home screen — so the Profile "Hours" row always matches real booking
+// availability instead of a hardcoded label.
+import { getRecurringSchedule, summarizeSchedule } from "@/lib/availability";
+// Editable studio info (stylist, contact, socials), shared app-wide.
+import { useBusiness } from "@/lib/BusinessContext";
 import { supabase } from "@/lib/supabase";
 // Role is read from context so we can hide destructive account actions from
 // the admin (Freedza) — she shouldn't be able to self-delete the business's
@@ -81,6 +86,10 @@ export default function ProfileScreen() {
   const { role } = useUser();
   const isAdmin = role === "admin";
 
+  // Shared, admin-editable business info. Falls back to the baked-in constant
+  // until the DB row loads, so contact info is never blank.
+  const { business } = useBusiness();
+
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -118,12 +127,27 @@ export default function ProfileScreen() {
   const [accountLoading, setAccountLoading] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
 
+  // Human-readable weekly hours (e.g. "Wed–Sat · 9:00 AM – 10:00 PM"), derived
+  // from the recurring availability schedule. Starts as a dash until loaded.
+  const [hoursSummary, setHoursSummary] = useState<string>("—");
+
   useEffect(() => {
     fetchProfile();
     fetchBookings();
     fetchReviews();
     fetchAccountState();
+    fetchHours();
   }, []);
+
+  // Load the recurring weekly schedule and collapse it into a readable summary.
+  async function fetchHours() {
+    try {
+      const schedule = await getRecurringSchedule();
+      setHoursSummary(summarizeSchedule(schedule));
+    } catch (e) {
+      console.error("Error loading hours summary:", e);
+    }
+  }
 
   async function fetchProfile() {
     const {
@@ -184,14 +208,12 @@ export default function ProfileScreen() {
   }
 
   async function fetchReviews() {
-    const { data, error } = await supabase
+    const { data } = await supabase
       .from("reviews")
       .select(
         "rating, comment, improvement, created_at, service_name, client_id",
       )
       .order("created_at", { ascending: false });
-
-    console.log("Reviews fetch:", data?.length, error?.message);
 
     if (data && data.length > 0) {
       // Fetch profile names separately to avoid join RLS issues
@@ -552,7 +574,7 @@ export default function ProfileScreen() {
             style={styles.logo}
             resizeMode="contain"
           />
-          <Text style={styles.stylistName}>{BUSINESS_INFO.stylist}</Text>
+          <Text style={styles.stylistName}>{business.stylist}</Text>
           <Text style={styles.stylistRole}>
             Natural Hair Specialist · 3 Years
           </Text>
@@ -843,64 +865,69 @@ export default function ProfileScreen() {
           <View style={styles.card}>
             <TouchableOpacity
               style={styles.contactRow}
-              onPress={() => Linking.openURL(`tel:${BUSINESS_INFO.phone}`)}
+              onPress={() => Linking.openURL(`tel:${business.phone}`)}
             >
               <Text style={styles.contactLabel}>Phone</Text>
-              <Text style={styles.contactValue}>{BUSINESS_INFO.phone}</Text>
+              <Text style={styles.contactValue}>{business.phone}</Text>
             </TouchableOpacity>
             <View style={styles.divider} />
             <TouchableOpacity
               style={styles.contactRow}
-              onPress={() => Linking.openURL(`mailto:${BUSINESS_INFO.email}`)}
+              onPress={() => Linking.openURL(`mailto:${business.email}`)}
             >
               <Text style={styles.contactLabel}>Email</Text>
-              <Text style={styles.contactValue}>{BUSINESS_INFO.email}</Text>
+              <Text style={styles.contactValue}>{business.email}</Text>
             </TouchableOpacity>
             <View style={styles.divider} />
             <View style={styles.contactRow}>
               <Text style={styles.contactLabel}>Location</Text>
-              <Text style={styles.contactValue}>{BUSINESS_INFO.location}</Text>
+              <Text style={styles.contactValue}>{business.location}</Text>
             </View>
             <View style={styles.divider} />
             <View style={styles.contactRow}>
               <Text style={styles.contactLabel}>Hours</Text>
-              <Text style={styles.contactValue}>{BUSINESS_INFO.hours}</Text>
+              {/* Derived from availability, so it always matches her real
+                  schedule. May be multiple lines if days differ. */}
+              <Text style={styles.contactValue}>{hoursSummary}</Text>
             </View>
           </View>
         </View>
 
-        {/* Social */}
+        {/* Social — only render a button for handles that are actually set, so
+            we don't link to an empty tiktok/pinterest URL. */}
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>FOLLOW ALONG</Text>
           <View style={styles.socialRow}>
-            <TouchableOpacity
-              style={styles.socialBtn}
-              onPress={() =>
-                Linking.openURL(
-                  `https://instagram.com/${BUSINESS_INFO.instagram}`,
-                )
-              }
-            >
-              <Text style={styles.socialBtnText}>Instagram</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.socialBtn}
-              onPress={() =>
-                Linking.openURL(`https://tiktok.com/@${BUSINESS_INFO.tiktok}`)
-              }
-            >
-              <Text style={styles.socialBtnText}>TikTok</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.socialBtn}
-              onPress={() =>
-                Linking.openURL(
-                  `https://pinterest.com/${BUSINESS_INFO.pinterest}`,
-                )
-              }
-            >
-              <Text style={styles.socialBtnText}>Pinterest</Text>
-            </TouchableOpacity>
+            {business.instagram ? (
+              <TouchableOpacity
+                style={styles.socialBtn}
+                onPress={() =>
+                  Linking.openURL(`https://instagram.com/${business.instagram}`)
+                }
+              >
+                <Text style={styles.socialBtnText}>Instagram</Text>
+              </TouchableOpacity>
+            ) : null}
+            {business.tiktok ? (
+              <TouchableOpacity
+                style={styles.socialBtn}
+                onPress={() =>
+                  Linking.openURL(`https://tiktok.com/@${business.tiktok}`)
+                }
+              >
+                <Text style={styles.socialBtnText}>TikTok</Text>
+              </TouchableOpacity>
+            ) : null}
+            {business.pinterest ? (
+              <TouchableOpacity
+                style={styles.socialBtn}
+                onPress={() =>
+                  Linking.openURL(`https://pinterest.com/${business.pinterest}`)
+                }
+              >
+                <Text style={styles.socialBtnText}>Pinterest</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         </View>
 

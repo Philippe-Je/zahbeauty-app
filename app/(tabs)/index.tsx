@@ -1,12 +1,13 @@
 // app/(tabs)/index.tsx
-// UPDATED: "Featured Services" now come from the Supabase `services` table
-// (via getActiveServices, add-ons filtered out) instead of the hardcoded
-// FEATURED_SERVICES constant. BUSINESS_INFO still comes from constants. The
-// dynamic hours logic is unchanged.
+// UPDATED: "Featured Services" come from the Supabase `services` table (via
+// getActiveServices, add-ons filtered out). Studio LOCATION and PHONE now come
+// from the shared BusinessContext (editable by the admin) instead of the
+// hardcoded BUSINESS_INFO constant. The dynamic hours logic is unchanged.
 
-import { BUSINESS_INFO } from "@/constants/services";
 import { colors, fonts, spacing } from "@/constants/theme";
 import { formatTime12h, getAvailabilityForDate } from "@/lib/availability";
+// Editable studio info (address, phone, etc), shared app-wide.
+import { useBusiness } from "@/lib/BusinessContext";
 // Live services. We fetch all active ones and drop add-ons for the featured row.
 import { getActiveServices, type Service } from "@/lib/services";
 import { useRouter } from "expo-router";
@@ -34,6 +35,10 @@ type DaySchedule = {
 
 export default function HomeScreen() {
   const router = useRouter();
+  // Shared, admin-editable business info. Falls back to the baked-in constant
+  // until the DB row loads, so location/phone are never blank.
+  const { business } = useBusiness();
+
   const [schedule, setSchedule] = useState<DaySchedule[]>([]);
   const [hoursLoading, setHoursLoading] = useState(true);
 
@@ -197,11 +202,11 @@ export default function HomeScreen() {
           <Text style={[styles.infoLabel, { marginTop: spacing.md }]}>
             LOCATION
           </Text>
-          <Text style={styles.infoValue}>{BUSINESS_INFO.location}</Text>
+          <Text style={styles.infoValue}>{business.location}</Text>
           <Text style={[styles.infoLabel, { marginTop: spacing.sm }]}>
             PHONE
           </Text>
-          <Text style={styles.infoValue}>{BUSINESS_INFO.phone}</Text>
+          <Text style={styles.infoValue}>{business.phone}</Text>
         </View>
       </ScrollView>
     </SafeAreaView>

@@ -3,7 +3,12 @@
 // role. A suspended or pending-deletion user is routed to the reactivation
 // screen instead of into the app, so a "deleted" account can't be used
 // normally during the 30-day grace period.
+//
+// ALSO ADDED: BusinessProvider, which loads the editable studio info (address,
+// phone, socials) once and shares it app-wide so screens don't each re-fetch
+// or read a hardcoded constant.
 
+import { BusinessProvider } from "@/lib/BusinessContext";
 import { UserProvider, useUser } from "@/lib/UserContext";
 import {
   configureNotificationHandler,
@@ -132,10 +137,9 @@ export default function RootLayout() {
           const type = data?.type;
           const bookingId = data?.bookingId;
 
-          console.log("Notification tapped:", type, bookingId);
-
-          // You can add navigation here if needed
-          // For now, just logging the interaction
+          // You can add navigation here if needed based on type/bookingId.
+          void type;
+          void bookingId;
         } catch (error) {
           console.error("Error handling notification response:", error);
         }
@@ -184,12 +188,14 @@ export default function RootLayout() {
 
   return (
     <UserProvider session={session}>
-      <StripeProvider
-        publishableKey={process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY ?? ""}
-        merchantIdentifier="merchant.com.zahbeauty"
-      >
-        <RootNavigator session={session} />
-      </StripeProvider>
+      <BusinessProvider>
+        <StripeProvider
+          publishableKey={process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY ?? ""}
+          merchantIdentifier="merchant.com.zahbeauty"
+        >
+          <RootNavigator session={session} />
+        </StripeProvider>
+      </BusinessProvider>
     </UserProvider>
   );
 }

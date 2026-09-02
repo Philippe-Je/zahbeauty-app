@@ -448,6 +448,14 @@ export default function AdminDashboard() {
           >
             <FontAwesome name="scissors" size={20} color={colors.gold} />
           </Pressable>
+          {/* New: Edit shop info (address, phone, email, socials). "building-o"
+              reads as "the shop" and is a valid FontAwesome name. */}
+          <Pressable
+            onPress={() => router.push("/admin/business" as any)}
+            style={styles.headerIcon}
+          >
+            <FontAwesome name="building-o" size={20} color={colors.gold} />
+          </Pressable>
 
           <Pressable
             onPress={() =>
