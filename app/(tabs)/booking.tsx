@@ -1,19 +1,22 @@
 // app/(tabs)/booking.tsx
-// UPDATED: services + add-ons now come from the Supabase `services` table
-// instead of the hardcoded SERVICES constant. Everything else — the calendar,
-// dynamic time slots, Stripe deposit flow, and notification scheduling — is
-// unchanged. Deposit math still runs through calculateDeposit() (global 30%,
-// rounded to the nearest dollar).
+// UPDATED: services + add-ons come from the Supabase `services` table.
+//
+// PAYMENTS/REFUNDS: we now capture the Stripe PaymentIntent id from
+// createPaymentIntent and save it on the booking (stripe_payment_intent_id) so
+// the deposit can be refunded later (admin cancel, or client cancel 24h+ out).
+//
+// EMAIL: at payment we send a "booking received / pending" email (NOT a
+// confirmation). The real confirmation email fires when Freedza confirms the
+// booking from the admin dashboard.
 
 import { colors, fonts, spacing } from "@/constants/theme";
 import {
   getAvailabilityForDate,
   getAvailableTimeSlots,
 } from "@/lib/availability";
+// "Booking received" email (non-blocking send) — fires at payment time.
+import { sendBookingReceived } from "@/lib/email";
 import { scheduleLocalNotification } from "@/lib/notifications";
-// getActiveServices() gives us the same shape the old constant did (each item
-// has id/name/price/priceLabel/category/duration), so the render + booking
-// logic barely changes — we just load it asynchronously.
 import { getActiveServices, type Service } from "@/lib/services";
 import { calculateDeposit, createPaymentIntent } from "@/lib/stripe";
 import { supabase } from "@/lib/supabase";
@@ -47,8 +50,6 @@ function getCalendarDays() {
 export default function BookingScreen() {
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
 
-  // Services now load from the database. Until they arrive, we have no service
-  // list, so `selectedService` is nullable and the UI shows a loading state.
   const [allServices, setAllServices] = useState<Service[]>([]);
   const [servicesLoading, setServicesLoading] = useState(true);
   const [selectedService, setSelectedService] = useState<Service | null>(null);
@@ -62,15 +63,10 @@ export default function BookingScreen() {
   const [availableTimeSlots, setAvailableTimeSlots] = useState<string[]>([]);
   const [dayUnavailable, setDayUnavailable] = useState(false);
 
-  // Derive bookable services and add-ons from the loaded list. These recompute
-  // whenever allServices changes. Same category logic as before: anything that
-  // isn't an "addon" is a bookable service.
   const bookableServices = allServices.filter((s) => s.category !== "addon");
   const addonServices = allServices.filter((s) => s.category === "addon");
   const calendarDays = getCalendarDays();
 
-  // Load services once when the screen mounts. Default the selected service to
-  // the first bookable one so the picker starts with something chosen.
   useEffect(() => {
     (async () => {
       try {
@@ -93,24 +89,20 @@ export default function BookingScreen() {
     );
   };
 
-  // When user selects a date, fetch available time slots
   const handleSelectDay = async (day: Date) => {
     setSelectedDay(day);
     setSelectedTime(null);
     setTimeSlotsLoading(true);
 
     try {
-      // Check if date is available
       const availability = await getAvailabilityForDate(day);
 
       if (!availability) {
-        // Day is closed
         setDayUnavailable(true);
         setAvailableTimeSlots([]);
       } else {
-        // Get time slots for this day
         setDayUnavailable(false);
-        const slots = await getAvailableTimeSlots(day, 30); // 30-min intervals
+        const slots = await getAvailableTimeSlots(day, 30);
         setAvailableTimeSlots(slots);
       }
     } catch (error) {
@@ -127,12 +119,8 @@ export default function BookingScreen() {
     return sum + (addon?.price ?? 0);
   }, 0);
 
-  // Guard the price math against the brief window before a service is selected.
-  // selectedService is null only while services are still loading; once loaded
-  // it's always set, but TypeScript (and safety) wants the fallback.
   const basePrice = selectedService?.price ?? 0;
   const totalPrice = basePrice + addonTotal;
-  // Deposit is unchanged: global 30%, rounded to the nearest whole dollar.
   const depositAmount = calculateDeposit(totalPrice);
   const canBook = !!selectedService && !!selectedDay && !!selectedTime;
 
@@ -145,7 +133,6 @@ export default function BookingScreen() {
   };
 
   async function handleBooking() {
-    // Extra guard: never proceed without a selected service.
     if (!selectedService) return;
 
     setLoading(true);
@@ -158,7 +145,9 @@ export default function BookingScreen() {
         return;
       }
 
-      const clientSecret = await createPaymentIntent(
+      // createPaymentIntent now returns both the client secret (for the sheet)
+      // and the PaymentIntent id (saved on the booking for refunds).
+      const { clientSecret, paymentIntentId } = await createPaymentIntent(
         depositAmount,
         `ZahBeauty deposit – ${selectedService.name}`,
       );
@@ -198,13 +187,13 @@ export default function BookingScreen() {
 
       const formattedDate = selectedDay!.toISOString().split("T")[0];
 
-      // Insert booking. We still snapshot service_name and total_price onto the
-      // booking row — so if Freedza later reprices or deletes this service, this
-      // booking keeps the exact name and amount it was made with.
       const { data: bookingData, error: dbError } = await supabase
         .from("bookings")
         .insert({
           client_id: user.id,
+          // Client email so later non-client actions (admin cancel, scheduled
+          // reminder/review emails) know where to send.
+          client_email: user.email ?? null,
           service_id: selectedService.id,
           service_name: selectedService.name,
           appointment_date: formattedDate,
@@ -213,9 +202,10 @@ export default function BookingScreen() {
           total_price: totalPrice,
           status: "pending",
           deposit_paid: true,
-          // Persist the exact deposit charged (same value passed to Stripe).
-          // Revenue reporting reads this instead of recomputing from total_price.
           deposit_amount: depositAmount,
+          // Stripe PaymentIntent id — stored so this deposit can be refunded
+          // later (admin cancel, or client cancel 24h+ out).
+          stripe_payment_intent_id: paymentIntentId,
         })
         .select()
         .single();
@@ -248,7 +238,29 @@ export default function BookingScreen() {
         );
       } catch (notificationError) {
         console.error("Error scheduling notifications:", notificationError);
-        // Don't fail the booking if notifications fail
+      }
+
+      // Send the "booking received / pending" email. Fire-and-forget: a mail
+      // failure must never break a completed, paid booking. We fetch the
+      // client's display name for the greeting; fall back to "there".
+      if (user.email) {
+        try {
+          const { data: profile } = await supabase
+            .from("profiles")
+            .select("full_name")
+            .eq("id", user.id)
+            .single();
+
+          await sendBookingReceived(user.email, {
+            clientName: profile?.full_name || "there",
+            serviceName: selectedService.name,
+            appointmentDate: formattedDate,
+            appointmentTime: selectedTime!,
+            totalPrice,
+          });
+        } catch (emailErr) {
+          console.error("Received email failed (non-blocking):", emailErr);
+        }
       }
 
       setShowConfirm(true);
@@ -267,9 +279,6 @@ export default function BookingScreen() {
     setAvailableTimeSlots([]);
   }
 
-  // While services load (or if none exist yet), show a spinner instead of a
-  // half-built form. selectedService is guaranteed non-null past this point in
-  // the normal flow.
   if (servicesLoading) {
     return (
       <SafeAreaView style={[styles.container, styles.fullCenter]}>
@@ -278,8 +287,6 @@ export default function BookingScreen() {
     );
   }
 
-  // Edge case: services loaded but there are no bookable services at all
-  // (e.g. Freedza paused everything). Don't crash — tell the client.
   if (!selectedService) {
     return (
       <SafeAreaView style={[styles.container, styles.fullCenter]}>
@@ -417,7 +424,7 @@ export default function BookingScreen() {
           </View>
         )}
 
-        {/* Add-ons — only render the section if Freedza offers any. */}
+        {/* Add-ons */}
         {addonServices.length > 0 && (
           <View style={styles.section}>
             <Text style={styles.sectionLabel}>ADD-ONS (OPTIONAL)</Text>
@@ -482,7 +489,7 @@ export default function BookingScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalAccent} />
-            <Text style={styles.modalTitle}>Booking Confirmed</Text>
+            <Text style={styles.modalTitle}>Booking Received</Text>
             <View style={styles.modalSummary}>
               <View style={styles.modalRow}>
                 <Text style={styles.modalRowLabel}>Service</Text>
@@ -528,7 +535,6 @@ export default function BookingScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.cream },
-  // Centering helper for the loading / empty full-screen states.
   fullCenter: { justifyContent: "center", alignItems: "center" },
   emptyServicesText: {
     fontFamily: fonts.sans,

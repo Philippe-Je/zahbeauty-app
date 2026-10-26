@@ -1,18 +1,16 @@
 // app/(tabs)/services.tsx
 // UPDATED: services now come from the Supabase `services` table (live-editable
 // by Freedza in the admin panel) instead of the hardcoded SERVICES constant.
-// Visual design is unchanged — only the data source and loading/empty states
-// were added.
+//
+// FILTER-PILL CLIP FIX (v2): the horizontal filter ScrollView was clipping pills
+// on first render. The reliable fix is to wrap the pills in a plain row View
+// INSIDE the ScrollView, rather than relying on the ScrollView's content
+// container to lay them out. A View measures its row width correctly on the
+// first pass; the ScrollView then just handles scrolling.
 
 import { colors, fonts, spacing } from "@/constants/theme";
-// getActiveServices() returns only is_active rows, already sorted, each with a
-// derived priceLabel — so the render code below reads exactly like before.
 import { getActiveServices, type Service } from "@/lib/services";
-import { useRouter } from "expo-router";
-// useFocusEffect re-fetches whenever the tab regains focus, so if Freedza edits
-// a price in the admin panel, clients see it next time they open this tab —
-// no app restart needed.
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
@@ -30,14 +28,10 @@ export default function ServicesScreen() {
   const [activeCategory, setActiveCategory] = useState<Category>("all");
   const router = useRouter();
 
-  // Live services pulled from Supabase, plus loading/error flags for the
-  // states that a network fetch introduces (vs. an in-memory constant).
   const [services, setServices] = useState<Service[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
-  // Fetch active services. Wrapped in useCallback so useFocusEffect can depend
-  // on a stable reference.
   const loadServices = useCallback(async () => {
     try {
       setError(false);
@@ -51,7 +45,6 @@ export default function ServicesScreen() {
     }
   }, []);
 
-  // Re-run the fetch every time this screen comes into focus.
   useFocusEffect(
     useCallback(() => {
       loadServices();
@@ -79,42 +72,46 @@ export default function ServicesScreen() {
         <Text style={styles.subtitle}>By Freedza Vilfranc</Text>
       </View>
 
-      {/* Filter Pills — horizontal scroll with enough padding so last pill isn't clipped */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.filterRow}
-        contentContainerStyle={styles.filterContent}
-      >
-        {categories.map((cat) => (
-          <TouchableOpacity
-            key={cat.key}
-            style={[
-              styles.pill,
-              activeCategory === cat.key && styles.pillActive,
-            ]}
-            onPress={() => setActiveCategory(cat.key)}
-          >
-            <Text
-              style={[
-                styles.pillText,
-                activeCategory === cat.key && styles.pillTextActive,
-              ]}
-            >
-              {cat.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
+      {/* Filter Pills — the pills live in a plain row View INSIDE the
+          ScrollView. The View measures its row width correctly on first render
+          (the ScrollView content container did not, which clipped the pills).
+          The ScrollView just handles horizontal scrolling. */}
+      <View style={styles.filterRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterScroll}
+        >
+          <View style={styles.filterInner}>
+            {categories.map((cat) => (
+              <TouchableOpacity
+                key={cat.key}
+                style={[
+                  styles.pill,
+                  activeCategory === cat.key && styles.pillActive,
+                ]}
+                onPress={() => setActiveCategory(cat.key)}
+              >
+                <Text
+                  style={[
+                    styles.pillText,
+                    activeCategory === cat.key && styles.pillTextActive,
+                  ]}
+                >
+                  {cat.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </ScrollView>
+      </View>
 
       {/* Body: loading -> error -> empty -> list */}
       {loading ? (
-        // First load: show a spinner while we hit Supabase.
         <View style={styles.stateBox}>
           <ActivityIndicator color={colors.gold} />
         </View>
       ) : error ? (
-        // Network/DB failed: let the client retry rather than showing nothing.
         <View style={styles.stateBox}>
           <Text style={styles.stateText}>Couldn&apos;t load services.</Text>
           <TouchableOpacity onPress={loadServices} style={styles.retryBtn}>
@@ -122,7 +119,6 @@ export default function ServicesScreen() {
           </TouchableOpacity>
         </View>
       ) : filtered.length === 0 ? (
-        // No services in this category (e.g. Freedza hasn't added any locs yet).
         <View style={styles.stateBox}>
           <Text style={styles.stateText}>
             No services in this category yet.
@@ -191,16 +187,19 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     marginTop: 2,
   },
+  // The row is now just a bordered container holding the ScrollView.
   filterRow: {
     borderBottomWidth: 0.5,
     borderBottomColor: colors.border,
-    flexGrow: 0,
   },
-  filterContent: {
+  // Padding lives on the scroll content so the first/last pill clear the edges.
+  filterScroll: {
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    paddingRight: 32, // ensures last pill is never clipped
-    gap: 8,
+    paddingRight: 32,
+  },
+  // The plain row View that actually holds + measures the pills.
+  filterInner: {
     flexDirection: "row",
     alignItems: "center",
   },
@@ -210,6 +209,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderWidth: 0.5,
     borderColor: colors.gold,
+    marginRight: 8, // spacing between pills (no `gap`)
   },
   pillActive: {
     backgroundColor: colors.gold,
@@ -293,7 +293,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
     lineHeight: 16,
   },
-  // New states introduced by fetching over the network.
   stateBox: {
     flex: 1,
     justifyContent: "center",

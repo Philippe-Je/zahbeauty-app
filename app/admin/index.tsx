@@ -1,4 +1,8 @@
 import { colors } from "@/constants/theme";
+// Admin emails: cancellation (byAdmin) + confirmation (on confirm).
+import { sendBookingConfirmation, sendCancellationEmail } from "@/lib/email";
+// Refund a deposit when the admin cancels.
+import { refundDeposit } from "@/lib/stripe";
 import { supabase } from "@/lib/supabase";
 import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useRouter } from "expo-router";
@@ -31,9 +35,13 @@ type Booking = {
   // Nullable: the scheduled purge sets this to null when a client's account is
   // permanently deleted, so the booking row survives without pointing at a person.
   client_id: string | null;
+  // Client's email, captured at booking time. Used to email them when the
+  // ADMIN cancels/confirms (the admin can't read the client's auth session).
+  client_email?: string | null;
   // True when this booking was anonymized by the account-deletion purge.
   client_deleted?: boolean;
-  stripe_payment_intent_id?: string;
+  // Stripe PaymentIntent id — used to refund the deposit on admin cancel.
+  stripe_payment_intent_id?: string | null;
   profiles: { full_name: string; phone: string } | null;
 };
 
@@ -73,11 +81,6 @@ export default function AdminDashboard() {
   const totalRevenue = bookings
     .filter((b) => b.status !== "cancelled")
     .reduce((sum, b) => sum + b.total_price, 0);
-  // Deposit revenue = sum of the 30% deposit on each paid booking.
-  // We compute it from total_price rather than reading a stored deposit_amount,
-  // because bookings don't currently persist the deposit figure. If a booking
-  // ever does store deposit_amount, prefer that exact value; otherwise fall
-  // back to the same 30%-rounded math used at checkout (calculateDeposit).
   const depositRevenue = bookings
     .filter((b) => b.deposit_paid)
     .reduce(
@@ -114,7 +117,6 @@ export default function AdminDashboard() {
 
     if (!profileData) return;
 
-    // Get booking counts per client
     const { data: bookingCounts } = await supabase
       .from("bookings")
       .select("client_id");
@@ -153,6 +155,76 @@ export default function AdminDashboard() {
     setBookings((prev) =>
       prev.map((b) => (b.id === id ? { ...b, status } : b)),
     );
+  };
+
+  // Admin confirms a pending booking -> flip status and email the client the
+  // real "you're confirmed" message. Non-blocking email.
+  const confirmBookingAsAdmin = async (booking: Booking) => {
+    await supabase
+      .from("bookings")
+      .update({ status: "confirmed" })
+      .eq("id", booking.id);
+
+    setBookings((prev) =>
+      prev.map((b) =>
+        b.id === booking.id ? { ...b, status: "confirmed" } : b,
+      ),
+    );
+
+    if (booking.client_email) {
+      try {
+        await sendBookingConfirmation(booking.client_email, {
+          clientName: booking.profiles?.full_name || "there",
+          serviceName: booking.service_name,
+          appointmentDate: booking.appointment_date,
+          appointmentTime: booking.appointment_time,
+          totalPrice: booking.total_price,
+        });
+      } catch (e) {
+        console.error("Confirm email failed (non-blocking):", e);
+      }
+    }
+  };
+
+  // Admin-initiated cancel: update status, ALWAYS refund the deposit (the
+  // business cancelling is never the client's fault), then email the client the
+  // admin-flavored cancellation with the refunded flag. All best-effort — a
+  // refund or email failure never blocks the cancellation.
+  const cancelBookingAsAdmin = async (booking: Booking) => {
+    await supabase
+      .from("bookings")
+      .update({ status: "cancelled" })
+      .eq("id", booking.id);
+
+    setBookings((prev) =>
+      prev.map((b) =>
+        b.id === booking.id ? { ...b, status: "cancelled" } : b,
+      ),
+    );
+
+    let refunded = false;
+    if (booking.deposit_paid && booking.stripe_payment_intent_id) {
+      refunded = await refundDeposit(booking.stripe_payment_intent_id);
+    }
+
+    if (booking.client_email) {
+      try {
+        await sendCancellationEmail(
+          booking.client_email,
+          {
+            clientName: booking.profiles?.full_name || "there",
+            serviceName: booking.service_name,
+            appointmentDate: booking.appointment_date,
+            appointmentTime: booking.appointment_time,
+            totalPrice: booking.total_price,
+          },
+          true, // byAdmin
+          refunded,
+        );
+      } catch (e) {
+        console.error("Admin cancellation email failed (non-blocking):", e);
+      }
+    }
   };
 
   const openClientModal = async (client: Client) => {
@@ -198,13 +270,6 @@ export default function AdminDashboard() {
   const isToday = (dateStr: string) =>
     dateStr === new Date().toISOString().split("T")[0];
 
-  // Renders the client name on a booking card. Three cases:
-  //   - client_deleted: the account was purged after its 30-day grace period.
-  //     The booking is kept for revenue history but no longer points at a
-  //     person, so we label it explicitly rather than showing "Unknown", which
-  //     reads like a bug.
-  //   - profile present: normal case, show the name.
-  //   - neither: genuinely missing data, fall back to "Unknown".
   const renderBookingClientName = (b: Booking) => {
     if (b.client_deleted) {
       return <Text style={styles.deletedClientName}>Deleted client</Text>;
@@ -283,7 +348,7 @@ export default function AdminDashboard() {
           >
             <FontAwesome name="credit-card" size={12} color={colors.stone} />
             <Text style={[styles.metaText, { color: colors.gold }]}>
-              Issue refund via Stripe →
+              View / refund via Stripe →
             </Text>
           </TouchableOpacity>
         )}
@@ -293,13 +358,13 @@ export default function AdminDashboard() {
         <View style={styles.actions}>
           <TouchableOpacity
             style={[styles.actionBtn, styles.confirmBtn]}
-            onPress={() => updateStatus(item.id, "confirmed")}
+            onPress={() => confirmBookingAsAdmin(item)}
           >
             <Text style={styles.confirmBtnText}>Confirm</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.actionBtn, styles.cancelBtn]}
-            onPress={() => updateStatus(item.id, "cancelled")}
+            onPress={() => cancelBookingAsAdmin(item)}
           >
             <Text style={styles.cancelBtnText}>Cancel</Text>
           </TouchableOpacity>
@@ -315,7 +380,7 @@ export default function AdminDashboard() {
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.actionBtn, styles.cancelBtn]}
-            onPress={() => updateStatus(item.id, "cancelled")}
+            onPress={() => cancelBookingAsAdmin(item)}
           >
             <Text style={styles.cancelBtnText}>Cancel</Text>
           </TouchableOpacity>
@@ -353,7 +418,6 @@ export default function AdminDashboard() {
 
   const renderRevenue = () => (
     <ScrollView contentContainerStyle={{ padding: 24, gap: 16 }}>
-      {/* Summary cards */}
       <View style={styles.revenueGrid}>
         <View style={styles.revenueCard}>
           <Text style={styles.revenueAmount}>
@@ -377,7 +441,6 @@ export default function AdminDashboard() {
         </View>
       </View>
 
-      {/* Stripe link */}
       <TouchableOpacity
         style={styles.stripeBtn}
         onPress={() => Linking.openURL("https://dashboard.stripe.com")}
@@ -388,11 +451,11 @@ export default function AdminDashboard() {
       </TouchableOpacity>
 
       <Text style={styles.revenueNote}>
-        To issue refunds, open the Stripe dashboard and find the payment under
-        the client's booking. Full and partial refunds are supported.
+        Deposits auto-refund when you cancel a booking or when a client cancels
+        24+ hours ahead. For anything else, open the Stripe dashboard to issue a
+        manual refund.
       </Text>
 
-      {/* Recent bookings summary */}
       <Text style={[styles.sectionTitle, { marginTop: 8 }]}>All Bookings</Text>
       {bookings.map((b) => (
         <View key={b.id} style={styles.revenueRow}>
@@ -440,16 +503,12 @@ export default function AdminDashboard() {
           >
             <FontAwesome name="clock-o" size={20} color={colors.gold} />
           </Pressable>
-          {/* New: Services management. "scissors" fits a hair studio and is a
-              valid FontAwesome name. */}
           <Pressable
             onPress={() => router.push("/admin/services" as any)}
             style={styles.headerIcon}
           >
             <FontAwesome name="scissors" size={20} color={colors.gold} />
           </Pressable>
-          {/* New: Edit shop info (address, phone, email, socials). "building-o"
-              reads as "the shop" and is a valid FontAwesome name. */}
           <Pressable
             onPress={() => router.push("/admin/business" as any)}
             style={styles.headerIcon}
@@ -503,7 +562,6 @@ export default function AdminDashboard() {
         </View>
       ) : activeTab === "bookings" ? (
         <>
-          {/* Filter pills */}
           <View style={styles.filterRow}>
             {(["upcoming", "all"] as const).map((f) => (
               <Pressable
@@ -570,10 +628,6 @@ export default function AdminDashboard() {
       ) : activeTab === "revenue" ? (
         renderRevenue()
       ) : (
-        // Reviews tab - navigate to dedicated screen.
-        // Uses reviewsTabContainer (top-aligned) instead of styles.centered
-        // so the button sits near the top like the other tabs' content,
-        // not floating in the vertical middle of the screen.
         <View style={styles.reviewsTabContainer}>
           <TouchableOpacity
             style={styles.reviewsBtn}
@@ -620,7 +674,6 @@ export default function AdminDashboard() {
               </Pressable>
             </View>
 
-            {/* Client stats */}
             <View style={styles.clientStatRow}>
               <View style={styles.clientStat}>
                 <Text style={styles.statValue}>
@@ -647,7 +700,6 @@ export default function AdminDashboard() {
               </View>
             </View>
 
-            {/* Quick actions */}
             <View style={styles.clientActions}>
               {selectedClient?.phone && (
                 <TouchableOpacity
@@ -680,7 +732,6 @@ export default function AdminDashboard() {
               </TouchableOpacity>
             </View>
 
-            {/* Booking history */}
             <Text
               style={[
                 styles.sectionTitle,
@@ -824,9 +875,6 @@ const styles = StyleSheet.create({
     fontFamily: "DMSans_500Medium",
     marginBottom: 2,
   },
-  // Shown instead of a name when the client's account was purged after its
-  // 30-day deletion grace period. Muted + italic so it reads as a state, not
-  // as someone's actual name.
   deletedClientName: {
     fontSize: 16,
     color: colors.stone,
@@ -981,7 +1029,7 @@ const styles = StyleSheet.create({
   reviewsTabContainer: {
     flex: 1,
     paddingHorizontal: 24,
-    paddingTop: 24, // aligns the button with the top like other tabs
+    paddingTop: 24,
   },
   emptyText: { color: colors.stone, fontSize: 14 },
   modalOverlay: {

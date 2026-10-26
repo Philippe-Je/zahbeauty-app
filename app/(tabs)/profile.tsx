@@ -18,6 +18,10 @@ import {
 import { getRecurringSchedule, summarizeSchedule } from "@/lib/availability";
 // Editable studio info (stylist, contact, socials), shared app-wide.
 import { useBusiness } from "@/lib/BusinessContext";
+// Cancellation email (non-blocking send).
+import { sendCancellationEmail } from "@/lib/email";
+//Refund helpers for the 24-hour client-cancel policy.
+import { isWithinRefundWindow, refundDeposit } from "@/lib/stripe";
 import { supabase } from "@/lib/supabase";
 // Role is read from context so we can hide destructive account actions from
 // the admin (Freedza) — she shouldn't be able to self-delete the business's
@@ -30,8 +34,9 @@ import { validatePassword } from "@/lib/validation";
 // API (File / Paths) instead of the old cacheDirectory + writeAsStringAsync
 // functions, which moved to "expo-file-system/legacy".
 import { File, Paths } from "expo-file-system";
+import { useFocusEffect } from "expo-router";
 import * as Sharing from "expo-sharing";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -55,6 +60,8 @@ type Booking = {
   status: string;
   total_price: number;
   has_review?: boolean;
+  deposit_paid?: boolean;
+  stripe_payment_intent_id?: string | null;
 };
 
 type Profile = {
@@ -131,13 +138,16 @@ export default function ProfileScreen() {
   // from the recurring availability schedule. Starts as a dash until loaded.
   const [hoursSummary, setHoursSummary] = useState<string>("—");
 
-  useEffect(() => {
-    fetchProfile();
-    fetchBookings();
-    fetchReviews();
-    fetchAccountState();
-    fetchHours();
-  }, []);
+  // Re-run all the data loads every time the Profile tab regains focus, so a // booking the client just made on the Book tab shows up in Upcoming right // away (it previously only loaded once on mount, so new bookings were // missing until a full app reload).
+  useFocusEffect(
+    useCallback(() => {
+      fetchProfile();
+      fetchBookings();
+      fetchReviews();
+      fetchAccountState();
+      fetchHours();
+    }, []),
+  );
 
   // Load the recurring weekly schedule and collapse it into a readable summary.
   async function fetchHours() {
@@ -238,19 +248,70 @@ export default function ProfileScreen() {
     }
   }
 
+  // Client-initiated cancel: update the status, optimistically update the UI,
+  // then send the client-flavored cancellation email. The email is
+  // fire-and-forget — a mail failure must never affect the cancellation. The
+  // client's email comes from their own auth session; the name from profile.
+  // Client-initiated cancel: update status, optimistic UI, then refund the
+  // deposit ONLY if the appointment is 24h+ away (policy). Inside 24h the
+  // deposit is forfeited (Freedza can still refund manually in Stripe).
+  // Finally email the client with the refunded flag. All best-effort.
   async function confirmCancel() {
     if (!cancelBooking) return;
+
     const { error } = await supabase
       .from("bookings")
       .update({ status: "cancelled" })
       .eq("id", cancelBooking.id);
+
     if (!error) {
       setBookings((prev) =>
         prev.map((b) =>
           b.id === cancelBooking.id ? { ...b, status: "cancelled" } : b,
         ),
       );
+
+      // Refund only if within the 24h window.
+      let refunded = false;
+      const eligible = isWithinRefundWindow(
+        cancelBooking.appointment_date,
+        cancelBooking.appointment_time,
+      );
+      if (
+        eligible &&
+        cancelBooking.deposit_paid &&
+        cancelBooking.stripe_payment_intent_id
+      ) {
+        refunded = await refundDeposit(cancelBooking.stripe_payment_intent_id);
+      }
+
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (user?.email) {
+          await sendCancellationEmail(
+            user.email,
+            {
+              clientName: profile?.full_name || "there",
+              serviceName: cancelBooking.service_name,
+              appointmentDate: cancelBooking.appointment_date,
+              appointmentTime: cancelBooking.appointment_time,
+              totalPrice: cancelBooking.total_price,
+            },
+            false, // byAdmin
+            refunded, // whether the deposit was refunded
+          );
+        }
+      } catch (e) {
+        console.error("Cancellation email failed (non-blocking):", e);
+      }
     }
+
+    // Re-pull bookings from the DB so the cancelled one reflects its true
+    // status (the optimistic update can get overwritten by a focus refetch).
+    await fetchBookings();
+
     setShowCancelModal(false);
     setCancelBooking(null);
   }

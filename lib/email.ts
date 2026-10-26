@@ -1,21 +1,17 @@
 // lib/email.ts
 // ----------------------------------------------------------------------------
-// Client-side helper for sending transactional emails. Calls the send-email
-// Edge Function (which holds the Resend key server-side); the app never talks
-// to Resend directly.
+// Client-side helper for sending transactional emails via the send-email Edge
+// Function (which holds the Resend key server-side). The app never talks to
+// Resend directly.
 //
-// Exposes:
-//   sendEmail / sendEmailQuietly  - low level
-//   sendBookingConfirmation       - after a deposit is paid
-//   sendCancellationEmail         - when a booking is cancelled
-//   send24hReminder               - day-before reminder (normally from a scheduler)
-//   sendReviewPrompt              - after the appointment (normally from a scheduler)
-//
-// Template builders return { subject, html, text } so they're easy to test and
-// reuse. All four share one branded HTML shell.
+// Templates:
+//   buildBookingReceived     - at payment: "we got your deposit, pending"
+//   buildBookingConfirmation - when the admin confirms: "you're booked in"
+//   buildCancellationEmail   - on cancel (client/admin, refunded or not)
+//   build24hReminder, buildReviewPrompt - scheduled
 //
 // Sends are best-effort: a failed email must never block or roll back the
-// booking action that triggered it. The "Quietly" wrapper catches + logs.
+// booking action that triggered it (the "Quietly" wrapper catches + logs).
 // ----------------------------------------------------------------------------
 
 import { supabase } from "@/lib/supabase";
@@ -66,7 +62,7 @@ export async function sendEmail(
   return (data as any)?.id ?? null;
 }
 
-// Fire-and-forget: send, and if it fails just log it — never throw into the
+// Fire-and-forget: send, and if it fails just log it -- never throw into the
 // calling flow. Use this at booking call sites.
 export async function sendEmailQuietly(
   to: string | string[],
@@ -95,8 +91,13 @@ function formatDate(dateStr: string): string {
 }
 
 function formatTime(time: string): string {
-  const m = time.match(/^(\d{1,2}):(\d{2})$/);
-  if (!m) return time;
+  const t = (time ?? "").trim();
+  // Already 12-hour (AM/PM)? normalize the meridiem casing.
+  if (/[ap]\.?m\.?$/i.test(t)) {
+    return t.replace(/\s*([ap])\.?m\.?$/i, (_m, p) => ` ${p.toUpperCase()}M`);
+  }
+  const m = t.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return t;
   const hour = parseInt(m[1], 10);
   const min = m[2];
   const period = hour >= 12 ? "PM" : "AM";
@@ -113,7 +114,7 @@ function toText(html: string): string {
     .replace(/<style[\s\S]*?<\/style>/gi, "")
     .replace(/<[^>]+>/g, "")
     .replace(/&nbsp;/g, " ")
-    .replace(/&middot;/g, "·")
+    .replace(/&middot;/g, "\u00B7")
     .replace(/\n\s*\n\s*\n/g, "\n\n")
     .trim();
 }
@@ -188,6 +189,40 @@ function detailsBlock(data: BookingEmailData): string {
 // Templates
 // ---------------------------------------------------------------------------
 
+// Booking RECEIVED -- sent right after the deposit is paid. Does NOT claim the
+// appointment is confirmed (the studio confirms separately, which triggers
+// buildBookingConfirmation). Reassures the client their deposit went through.
+export function buildBookingReceived(data: BookingEmailData): EmailContent {
+  const dep = deposit(data.totalPrice);
+  const remaining = data.totalPrice - dep;
+  const bodyHtml = `
+    <p style="margin:0 0 16px;font-size:15px;line-height:22px;">
+      Hi ${data.clientName}, thanks for booking with ZahBeauty! We've received your
+      deposit — your spot is being held while Freedza confirms your appointment.
+      You'll get a confirmation email shortly.
+    </p>
+    ${detailsBlock(data)}
+    <p style="margin:0 0 8px;font-size:14px;line-height:21px;color:${BRAND.stone};">
+      A 30% deposit of <strong style="color:${BRAND.charcoal};">$${dep}</strong> has been paid.
+      The remaining <strong style="color:${BRAND.charcoal};">$${remaining}</strong> is due at your appointment.
+    </p>
+    <p style="margin:16px 0 0;font-size:13px;line-height:20px;color:${BRAND.stone};">
+      Need to make a change? Cancellations must be made at least 24 hours in advance.
+      You can manage this booking in the ZahBeauty app.
+    </p>`;
+  const html = buildEmail({
+    preheader: `We've received your deposit for ${data.serviceName} on ${formatDate(data.appointmentDate)}.`,
+    heading: "Booking received",
+    bodyHtml,
+  });
+  return {
+    subject: `Booking received — ${data.serviceName}, ${formatDate(data.appointmentDate)}`,
+    html,
+    text: toText(html),
+  };
+}
+
+// Booking CONFIRMED -- sent when the admin confirms the booking.
 export function buildBookingConfirmation(data: BookingEmailData): EmailContent {
   const dep = deposit(data.totalPrice);
   const remaining = data.totalPrice - dep;
@@ -216,23 +251,45 @@ export function buildBookingConfirmation(data: BookingEmailData): EmailContent {
   };
 }
 
-export function buildCancellationEmail(data: BookingEmailData): EmailContent {
+// Cancellation -- `byAdmin` changes the wording; `refunded` changes the deposit
+// line (refunded in full vs non-refundable per the 24h policy).
+export function buildCancellationEmail(
+  data: BookingEmailData,
+  byAdmin = false,
+  refunded = false,
+): EmailContent {
+  const opening = byAdmin
+    ? `Hi ${data.clientName}, ZahBeauty has cancelled the appointment below. ` +
+      `We're sorry for any inconvenience — please reach out or rebook a new time that works for you.`
+    : `Hi ${data.clientName}, your appointment has been cancelled.`;
+
+  const depositLine = refunded
+    ? `Your deposit has been refunded in full. It may take a few business days to ` +
+      `appear on your statement.`
+    : byAdmin
+      ? `If a deposit was paid, it will be handled according to our cancellation policy.`
+      : `Because this cancellation is within 24 hours of the appointment, the deposit ` +
+        `is non-refundable per our cancellation policy. Questions? Just reply to this email.`;
+
   const bodyHtml = `
     <p style="margin:0 0 16px;font-size:15px;line-height:22px;">
-      Hi ${data.clientName}, your appointment has been cancelled.
+      ${opening}
     </p>
     ${detailsBlock(data)}
     <p style="margin:0 0 8px;font-size:14px;line-height:21px;color:${BRAND.stone};">
-      If this was a mistake, or you'd like to rebook, you can book a new time any
-      time in the ZahBeauty app.
+      You can book a new time any time in the ZahBeauty app.
     </p>
     <p style="margin:16px 0 0;font-size:13px;line-height:20px;color:${BRAND.stone};">
-      Deposit refunds follow our cancellation policy — cancellations made at least
-      24 hours in advance are eligible. Questions? Just reply to this email.
+      ${depositLine}
     </p>`;
+
   const html = buildEmail({
-    preheader: `Your ${data.serviceName} appointment on ${formatDate(data.appointmentDate)} was cancelled.`,
-    heading: "Appointment cancelled",
+    preheader: byAdmin
+      ? `ZahBeauty cancelled your ${data.serviceName} appointment on ${formatDate(data.appointmentDate)}.`
+      : `Your ${data.serviceName} appointment on ${formatDate(data.appointmentDate)} was cancelled.`,
+    heading: byAdmin
+      ? "Appointment cancelled by ZahBeauty"
+      : "Appointment cancelled",
     bodyHtml,
   });
   return {
@@ -295,6 +352,13 @@ export function buildReviewPrompt(data: BookingEmailData): EmailContent {
 // Convenience senders (build + send, non-blocking)
 // ---------------------------------------------------------------------------
 
+export async function sendBookingReceived(
+  to: string,
+  data: BookingEmailData,
+): Promise<void> {
+  await sendEmailQuietly(to, buildBookingReceived(data));
+}
+
 export async function sendBookingConfirmation(
   to: string,
   data: BookingEmailData,
@@ -305,8 +369,10 @@ export async function sendBookingConfirmation(
 export async function sendCancellationEmail(
   to: string,
   data: BookingEmailData,
+  byAdmin = false,
+  refunded = false,
 ): Promise<void> {
-  await sendEmailQuietly(to, buildCancellationEmail(data));
+  await sendEmailQuietly(to, buildCancellationEmail(data, byAdmin, refunded));
 }
 
 export async function send24hReminder(
