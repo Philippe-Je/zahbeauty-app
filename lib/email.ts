@@ -145,7 +145,7 @@ function buildEmail(opts: {
             <tr>
               <td style="background:${BRAND.charcoal};padding:28px 32px;text-align:center;">
                 <div style="color:${BRAND.gold};font-size:22px;letter-spacing:2px;font-weight:600;">ZahBeauty</div>
-                <div style="color:${BRAND.gold};opacity:0.8;font-size:10px;letter-spacing:3px;margin-top:4px;">NATURAL HAIR &middot; LONG ISLAND</div>
+                <div style="color:${BRAND.gold};opacity:0.8;font-size:10px;letter-spacing:3px;margin-top:4px;">NATURAL HAIR &middot; PHILADELPHIA</div>
               </td>
             </tr>
             <tr><td style="height:4px;background:${BRAND.gold};"></td></tr>
@@ -158,7 +158,7 @@ function buildEmail(opts: {
             <tr>
               <td style="padding:20px 32px;border-top:1px solid ${BRAND.border};text-align:center;">
                 <div style="font-size:12px;color:${BRAND.stone};line-height:18px;">
-                  ZahBeauty &middot; Babylon, Long Island, NY<br/>
+                  ZahBeauty &middot; Philadelphia, PA<br/>
                   Questions? Reply to this email or call 347-339-3046.
                 </div>
               </td>

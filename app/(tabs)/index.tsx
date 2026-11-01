@@ -123,7 +123,7 @@ export default function HomeScreen() {
             style={styles.logo}
             resizeMode="contain"
           />
-          <Text style={styles.tagline}>NATURAL HAIR · LONG ISLAND</Text>
+          <Text style={styles.tagline}>NATURAL HAIR · PHILADELPHIA</Text>
         </View>
 
         {/* Book CTA */}

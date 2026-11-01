@@ -22,17 +22,17 @@ import { useUser } from "@/lib/UserContext";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    KeyboardAvoidingView,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -53,7 +53,7 @@ const FIELDS: {
   {
     key: "location",
     label: "Address / Location",
-    hint: "Shown on the home screen and profile. e.g. 123 Main St, Babylon, NY",
+    hint: "Shown on the home screen and profile. e.g. 123 Main St, Philadelphia, PA",
     autoCapitalize: "words",
   },
   { key: "phone", label: "Phone", keyboardType: "phone-pad" },

@@ -62,6 +62,9 @@ type Booking = {
   has_review?: boolean;
   deposit_paid?: boolean;
   stripe_payment_intent_id?: string | null;
+  // True once the deposit has been refunded through Stripe. Read by the admin
+  // Revenue tab so refunded deposits aren't counted as collected.
+  deposit_refunded?: boolean;
 };
 
 type Profile = {
@@ -283,6 +286,15 @@ export default function ProfileScreen() {
         cancelBooking.stripe_payment_intent_id
       ) {
         refunded = await refundDeposit(cancelBooking.stripe_payment_intent_id);
+      }
+
+      // Record the refund so the admin Revenue tab stops counting this
+      // deposit as collected. Forfeited deposits (inside 24h) stay false.
+      if (refunded) {
+        await supabase
+          .from("bookings")
+          .update({ deposit_refunded: true })
+          .eq("id", cancelBooking.id);
       }
 
       try {
@@ -562,11 +574,19 @@ export default function ProfileScreen() {
   };
 
   const today = new Date().toISOString().split("T")[0];
+  // Completed bookings count as Past even if the date hasn't passed yet, so
+  // the client can review right away and can't cancel a finished appointment.
   const upcomingBookings = bookings.filter(
-    (b) => b.appointment_date >= today && b.status !== "cancelled",
+    (b) =>
+      b.appointment_date >= today &&
+      b.status !== "cancelled" &&
+      b.status !== "completed",
   );
   const pastBookings = bookings.filter(
-    (b) => b.appointment_date < today || b.status === "cancelled",
+    (b) =>
+      b.appointment_date < today ||
+      b.status === "cancelled" ||
+      b.status === "completed",
   );
 
   const filteredReviews = reviews.filter((r) => {
@@ -815,9 +835,9 @@ export default function ProfileScreen() {
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>ABOUT</Text>
           <Text style={styles.bio}>
-            Natural hair specialist based in Babylon, Long Island. Specializing
-            in braids, locs, and silk presses for all textures. Started doing
-            hair for friends and family, and over time grew into a confident
+            Natural hair specialist based in Philadelphia, PA. Specializing in
+            braids, locs, and silk presses for all textures. Started doing hair
+            for friends and family, and over time grew into a confident
             professional dedicated to making every client feel beautiful.
           </Text>
         </View>

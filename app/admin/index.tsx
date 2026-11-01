@@ -42,6 +42,9 @@ type Booking = {
   client_deleted?: boolean;
   // Stripe PaymentIntent id — used to refund the deposit on admin cancel.
   stripe_payment_intent_id?: string | null;
+  // True once the deposit has been refunded through Stripe. Keeps refunded
+  // deposits out of the Deposits Collected total.
+  deposit_refunded?: boolean;
   profiles: { full_name: string; phone: string } | null;
 };
 
@@ -69,6 +72,9 @@ export default function AdminDashboard() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<Tab>("bookings");
   const [bookings, setBookings] = useState<Booking[]>([]);
+  // Every booking regardless of the Bookings tab filter. The Revenue tab
+  // reads from this so its totals don't change with the Upcoming/All toggle.
+  const [allBookings, setAllBookings] = useState<Booking[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -78,17 +84,21 @@ export default function AdminDashboard() {
   const [clientModalLoading, setClientModalLoading] = useState(false);
 
   // Revenue stats
-  const totalRevenue = bookings
+  // Calculated from the bookings table (not pulled from Stripe). Uses
+  // allBookings so the numbers cover every booking, not just upcoming ones.
+  const totalRevenue = allBookings
     .filter((b) => b.status !== "cancelled")
     .reduce((sum, b) => sum + b.total_price, 0);
-  const depositRevenue = bookings
-    .filter((b) => b.deposit_paid)
+  // Deposits actually kept: paid and not refunded. Late cancels and
+  // no-shows forfeit the deposit, so those still count.
+  const depositRevenue = allBookings
+    .filter((b) => b.deposit_paid && !b.deposit_refunded)
     .reduce(
       (sum, b) => sum + (b.deposit_amount ?? Math.round(b.total_price * 0.3)),
       0,
     );
-  const pendingCount = bookings.filter((b) => b.status === "pending").length;
-  const confirmedCount = bookings.filter(
+  const pendingCount = allBookings.filter((b) => b.status === "pending").length;
+  const confirmedCount = allBookings.filter(
     (b) => b.status === "confirmed",
   ).length;
 
@@ -106,6 +116,16 @@ export default function AdminDashboard() {
 
     const { data } = await query;
     if (data) setBookings(data as Booking[]);
+  };
+
+  // Unfiltered fetch for the Revenue tab, newest first.
+  const fetchAllBookings = async () => {
+    const { data } = await supabase
+      .from("bookings")
+      .select("*, profiles(full_name, phone)")
+      .order("appointment_date", { ascending: false })
+      .order("appointment_time", { ascending: false });
+    if (data) setAllBookings(data as Booking[]);
   };
 
   const fetchClients = async () => {
@@ -133,7 +153,7 @@ export default function AdminDashboard() {
 
   const loadAll = async () => {
     setLoading(true);
-    await Promise.all([fetchBookings(), fetchClients()]);
+    await Promise.all([fetchBookings(), fetchAllBookings(), fetchClients()]);
     setLoading(false);
     setRefreshing(false);
   };
@@ -155,6 +175,7 @@ export default function AdminDashboard() {
     setBookings((prev) =>
       prev.map((b) => (b.id === id ? { ...b, status } : b)),
     );
+    fetchAllBookings(); // keep Revenue tab in sync
   };
 
   // Admin confirms a pending booking -> flip status and email the client the
@@ -170,6 +191,7 @@ export default function AdminDashboard() {
         b.id === booking.id ? { ...b, status: "confirmed" } : b,
       ),
     );
+    fetchAllBookings(); // keep Revenue tab in sync
 
     if (booking.client_email) {
       try {
@@ -206,6 +228,15 @@ export default function AdminDashboard() {
     if (booking.deposit_paid && booking.stripe_payment_intent_id) {
       refunded = await refundDeposit(booking.stripe_payment_intent_id);
     }
+
+    // Record the refund so Revenue stops counting this deposit as collected.
+    if (refunded) {
+      await supabase
+        .from("bookings")
+        .update({ deposit_refunded: true })
+        .eq("id", booking.id);
+    }
+    fetchAllBookings(); // keep Revenue tab in sync
 
     if (booking.client_email) {
       try {
@@ -342,7 +373,7 @@ export default function AdminDashboard() {
             style={styles.metaRow}
             onPress={() =>
               Linking.openURL(
-                `https://dashboard.stripe.com/test/payments/${item.stripe_payment_intent_id}`,
+                `https://dashboard.stripe.com/payments/${item.stripe_payment_intent_id}`,
               )
             }
           >
@@ -457,7 +488,7 @@ export default function AdminDashboard() {
       </Text>
 
       <Text style={[styles.sectionTitle, { marginTop: 8 }]}>All Bookings</Text>
-      {bookings.map((b) => (
+      {allBookings.map((b) => (
         <View key={b.id} style={styles.revenueRow}>
           <View style={{ flex: 1 }}>
             {renderBookingClientName(b)}
