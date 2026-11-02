@@ -5,7 +5,7 @@ import { colors, fonts, spacing } from "@/constants/theme";
 import {
   DELETION_GRACE_DAYS,
   exportUserData,
-  formatExportAsText,
+  formatExportAsHtml,
   getAccountState,
   reactivateAccount,
   requestAccountDeletion,
@@ -34,6 +34,9 @@ import { validatePassword } from "@/lib/validation";
 // API (File / Paths) instead of the old cacheDirectory + writeAsStringAsync
 // functions, which moved to "expo-file-system/legacy".
 import { File, Paths } from "expo-file-system";
+// Renders the branded export HTML into a PDF on the device. Native module:
+// needs a full rebuild (npx expo run:ios) after installing.
+import * as Print from "expo-print";
 import { useFocusEffect } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { useCallback, useState } from "react";
@@ -402,8 +405,8 @@ export default function ProfileScreen() {
     }
   }
 
-  // Export: assemble the user's data as JSON, write it to a temp file, and open
-  // the native share sheet so they can save it to Files, AirDrop it, email it,
+  // Export: assemble the user's data, render it as a branded PDF, and open the
+  // native share sheet so they can save it to Files, AirDrop it, email it,
   // etc. This satisfies the GDPR/CCPA right to data portability.
   async function handleDownloadData() {
     try {
@@ -417,30 +420,38 @@ export default function ProfileScreen() {
       }
 
       const data = await exportUserData();
-      // Format as a readable plain-text document rather than raw JSON — most
+      // Format as a branded, readable document rather than raw JSON — most
       // clients aren't technical and a wall of braces tells them nothing.
-      const text = formatExportAsText(data);
+      const html = formatExportAsHtml(data);
 
-      // Write to the app's cache directory with a dated filename.
-      // SDK 54 API: construct a File from a base directory (Paths.cache) plus a
-      // name, create it, then write the string. Replaces the old
-      // FileSystem.writeAsStringAsync(cacheDirectory + name, ...) call.
+      // Render the HTML to a PDF. expo-print writes it to a temp file with a
+      // random name and returns its uri.
+      const { uri } = await Print.printToFileAsync({ html });
+
+      // Copy it into the app's cache directory with a dated filename, so the
+      // share sheet shows "ZahBeauty-My-Data-2026-11-02.pdf" instead of a
+      // random id. SDK 54 API: construct a File from a base directory
+      // (Paths.cache) plus a name.
       const stamp = new Date().toISOString().split("T")[0];
-      const file = new File(Paths.cache, `ZahBeauty-My-Data-${stamp}.txt`);
+      const file = new File(Paths.cache, `ZahBeauty-My-Data-${stamp}.pdf`);
 
       // If a previous export from today is still in the cache, remove it first
-      // so create() doesn't fail on an existing file.
+      // so the copy doesn't fail on an existing file.
       if (file.exists) {
         file.delete();
       }
-      file.create();
-      file.write(text);
+      const printed = new File(uri);
+      printed.copy(file);
+      // Clean up the randomly named temp file; the dated copy is what we share.
+      try {
+        printed.delete();
+      } catch {}
 
       // Hand it to the OS share sheet.
       await Sharing.shareAsync(file.uri, {
-        mimeType: "text/plain",
+        mimeType: "application/pdf",
         dialogTitle: "Export your ZahBeauty data",
-        UTI: "public.plain-text",
+        UTI: "com.adobe.pdf",
       });
     } catch (e: any) {
       console.error("Data export failed:", e);
