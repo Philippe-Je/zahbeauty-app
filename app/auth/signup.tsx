@@ -1,6 +1,7 @@
 // app/auth/signup.tsx
 // Inline validation (name, email, phone, password) + PasswordInput with a
-// show/hide eye toggle. Phone is required.
+// show/hide eye toggle. Phone is required. Email confirmation is on, so a
+// successful signup goes to the 6-digit code screen (auth/verify).
 
 import PasswordInput from "@/components/PasswordInput";
 import { colors, fonts, spacing } from "@/constants/theme";
@@ -72,7 +73,7 @@ export default function SignupScreen() {
 
     // Send trimmed values so no stray whitespace is stored. Name + phone go in
     // as metadata for the profile-creation trigger.
-    const { error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
       email: email.trim(),
       password,
       options: {
@@ -91,6 +92,16 @@ export default function SignupScreen() {
     }
 
     setLoading(false);
+
+    // No session means Supabase is waiting for the emailed code. Send the user
+    // to the verify screen. (If confirmation were ever turned off, a session
+    // comes back and _layout.tsx routes them in as before.)
+    if (!data.session) {
+      router.replace({
+        pathname: "/auth/verify",
+        params: { email: email.trim() },
+      } as any);
+    }
   }
 
   return (

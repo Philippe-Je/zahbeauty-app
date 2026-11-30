@@ -13,8 +13,10 @@
 //
 // Two well-known gotchas from the Supabase/Expo community are handled here:
 //   - The incoming URL can be null on first mount (the link handling races the
-//     render). We use Linking.useURL(), which delivers the URL on both cold and
-//     warm starts, and react to it in an effect.
+//     render). On a warm start the "url" event can even fire before this screen
+//     mounts, so Linking.useURL() misses it. We use useLatestDeepLink() from
+//     lib/deepLink.ts, which listens from app start and remembers the latest
+//     link, and react to it in an effect.
 //   - "Auth session missing" happens when tokens are hand-parsed wrong. We use
 //     expo-auth-session's QueryParams parser and pass the tokens to setSession
 //     exactly as received.
@@ -22,10 +24,12 @@
 
 import PasswordInput from "@/components/PasswordInput";
 import { colors, fonts, spacing } from "@/constants/theme";
+// Latest deep link, captured from app start so a link that arrives before this
+// screen mounts isn't lost.
+import { useLatestDeepLink } from "@/lib/deepLink";
 import { supabase } from "@/lib/supabase";
 import { validatePassword } from "@/lib/validation";
 import * as QueryParams from "expo-auth-session/build/QueryParams";
-import * as Linking from "expo-linking";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
@@ -44,9 +48,10 @@ import { SafeAreaView } from "react-native-safe-area-context";
 export default function ResetPasswordScreen() {
   const router = useRouter();
 
-  // The deep link URL that opened this screen. useURL() returns it on both
-  // cold start (app was closed) and warm start (app was backgrounded).
-  const url = Linking.useURL();
+  // The deep link URL that opened this screen. useLatestDeepLink() returns it
+  // on both cold start (app was closed) and warm start (app was backgrounded),
+  // even if the link arrived before this screen mounted.
+  const url = useLatestDeepLink();
 
   // Session status: we can't let the user set a password until the recovery
   // session from the link is established.
@@ -86,6 +91,20 @@ export default function ResetPasswordScreen() {
   useEffect(() => {
     if (!url) return;
 
+    // Ignore URLs that aren't a reset link (e.g. the dev-client launch URL),
+    // so they can't overwrite a real link with an error.
+    const looksLikeResetLink =
+      url.includes("access_token") ||
+      url.includes("code=") ||
+      url.includes("error");
+    if (!looksLikeResetLink) return;
+
+    // A new reset link arrived. If this screen is still showing an error from
+    // an earlier (used or expired) link, clear it so the new link gets a fair
+    // try. Without this, the old error stays on screen even when the new link
+    // verifies fine.
+    setLinkError(undefined);
+
     (async () => {
       try {
         // Supabase puts access_token / refresh_token in the URL. Let their
@@ -98,7 +117,22 @@ export default function ResetPasswordScreen() {
           return;
         }
 
-        const { access_token, refresh_token } = params;
+        const { access_token, refresh_token, code } = params;
+
+        // PKCE-style link (?code=...): exchange the code for a session instead.
+        // Not used by our current setup, but handled so the screen keeps working
+        // if Supabase's auth flow setting ever changes.
+        if (code && !access_token) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code);
+          if (error) {
+            setLinkError(
+              "Couldn't verify the reset link. Please request a new one.",
+            );
+            return;
+          }
+          setSessionReady(true);
+          return;
+        }
 
         if (!access_token || !refresh_token) {
           setLinkError("This reset link is invalid or has expired.");

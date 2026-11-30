@@ -55,6 +55,17 @@ export default function LoginScreen() {
       email: email.trim(),
       password,
     });
+    // Account exists but the email was never confirmed: send a fresh code and
+    // take them to the verify screen instead of showing a raw error.
+    if (error?.message?.toLowerCase().includes("email not confirmed")) {
+      await supabase.auth.resend({ type: "signup", email: email.trim() });
+      setLoading(false);
+      router.push({
+        pathname: "/auth/verify",
+        params: { email: email.trim() },
+      } as any);
+      return;
+    }
     if (error) Alert.alert("Error", error.message);
     // Navigation handled by _layout.tsx based on role
     setLoading(false);

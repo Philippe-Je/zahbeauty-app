@@ -9,13 +9,16 @@
 // or read a hardcoded constant.
 
 import { BusinessProvider } from "@/lib/BusinessContext";
-import { UserProvider, useUser } from "@/lib/UserContext";
+// Imported for its side effect: starts listening for deep links as soon as the
+// app loads, so the password reset link is never missed (see lib/deepLink.ts).
+import "@/lib/deepLink";
 import {
   configureNotificationHandler,
   registerPushToken,
   setNotificationListener,
 } from "@/lib/notifications";
 import { supabase } from "@/lib/supabase";
+import { UserProvider, useUser } from "@/lib/UserContext";
 import { CormorantGaramond_300Light } from "@expo-google-fonts/cormorant-garamond";
 import {
   DMSans_400Regular,
