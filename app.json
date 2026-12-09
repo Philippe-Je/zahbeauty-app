@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "zahbeauty-app",
+    "name": "ZahBeauty",
     "slug": "zahbeauty-app",
     "version": "1.0.0",
     "projectId": "phil007-zahbeauty-app",
@@ -16,7 +16,7 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.anonymous.zahbeauty-app"
+      "bundleIdentifier": "com.zahbeauty.app"
     },
     "android": {
       "adaptiveIcon": {
@@ -25,7 +25,7 @@
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
-      "package": "com.anonymous.zahbeautyapp"
+      "package": "com.zahbeauty.app"
     },
     "web": {
       "bundler": "metro",
