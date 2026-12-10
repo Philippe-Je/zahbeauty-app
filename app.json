@@ -3,7 +3,6 @@
     "name": "ZahBeauty",
     "slug": "zahbeauty-app",
     "version": "1.0.0",
-    "projectId": "phil007-zahbeauty-app",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "zahbeautyapp",
@@ -12,16 +11,21 @@
     "splash": {
       "image": "./assets/images/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "backgroundColor": "#1C1C1C"
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.zahbeauty.app"
+      "bundleIdentifier": "com.zahbeauty.app",
+      "icon": {
+        "light": "./assets/images/icon-light.png",
+        "dark": "./assets/images/icon-dark.png",
+        "tinted": "./assets/images/icon-tinted.png"
+      }
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
+        "backgroundColor": "#1C1C1C"
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
@@ -40,7 +44,7 @@
         {
           "image": "./assets/images/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#ffffff"
+          "backgroundColor": "#1C1C1C"
         }
       ],
       [
